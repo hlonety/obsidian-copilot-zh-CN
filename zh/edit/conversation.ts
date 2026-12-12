@@ -1,0 +1,190 @@
+import type CopilotPlugin from "@/main";
+import type { ChatUIState } from "@/state/ChatUIState";
+import type { App, TFile } from "obsidian";
+import { diffLines } from "diff";
+import { generateEdit } from "./generate";
+import { applyEdit, capture, undoEdit, type Snapshot } from "./storage";
+
+type Chat = Pick<ChatUIState, "getMessages" | "addMessage">;
+interface Draft {
+  snapshot: Snapshot;
+  next: string;
+  replyId: string;
+}
+const plugins = new WeakMap<App, CopilotPlugin>();
+const pending = new WeakMap<Chat, Draft>();
+const saved = new WeakMap<Chat, { file: TFile; replyId: string }>();
+
+export function attachChatEditor(plugin: CopilotPlugin) {
+  plugins.set(plugin.app, plugin);
+  plugin.register(() => {
+    plugins.delete(plugin.app);
+  });
+}
+
+const currentNote =
+  /(?:当前|这篇|这份|这个|正在打开的|打开的|本篇|本)(?:的)?(?:笔记|文档|文章|正文|文件|内容)|原文|全文|整篇|笔记里|笔记中/;
+const action =
+  /修改|改写|改成|改为|改一下|改一改|改掉|改下|改好|改正|改动|整理|重排|排版|润色|重写|重构|精简|优化|调整|加粗|增加|加上|加个|添加|补充|追加|写入|写到|写进|插入|放进|放到|替换|换成|删掉|删除|去掉|移除|修正|纠正|修复|合并|拆分|转成|转换|翻译成|更新|扩写|缩写|标红|加到|加进|改笔记|改文档/;
+const advice =
+  /怎么|怎样|如何|为什么|能不能教|教我|建议|示例|举例|解释|是否|什么是|有什么|不(?:要|用|必|需|能|许)(?:直接|实际|真的|帮我|你)?(?:改|动|写|编辑|更新|处理|删|替换|润色|整理)|别(?:改|动|写|删)|仅供|只(?:需|要)?(?:回答|分析|告诉|给|说|看|读|总结)|假如|假设|如果|[吗么][?？。！!]*$/;
+const referencesReply = /上面(?:的|这)|刚才(?:的|那)|上一条|你的回答|你说的|上述|以上内容|这个回答/;
+
+export function isEditRequest(text: string, hasNote: boolean, revising: boolean) {
+  const prompt = text
+    .trim()
+    .replace(/^(?:能不能|能否|可以)(?:请你)?(帮我|替我|给我)(.+?)吗[？?。]*$/, "$1$2");
+  if (
+    !prompt ||
+    /^[/@>#`"“「]/.test(prompt) ||
+    advice.test(prompt) ||
+    /其他笔记|所有笔记|多篇笔记|整个库|新建笔记|另存为|删除(?:当前|这篇|这个)?(?:笔记|文档|文件)[。！! ]*$/.test(
+      prompt
+    )
+  )
+    return false;
+  const explicit = currentNote.test(prompt);
+  if (!hasNote && !explicit) return false;
+  if (
+    revising &&
+    /^(?:再精简|再改|再加|再补|再删|再写|再短|再长|继续修改|继续润色|换个标题|更简洁|更短|不要这么)/.test(
+      prompt
+    ) &&
+    !/[?？]/.test(prompt)
+  )
+    return true;
+  if (
+    !action.test(prompt) &&
+    !/改(?:这|当前|本|一|下|文|笔)|(?:当前笔记|这篇笔记|文档)(?:直接)?改|(?:末尾|结尾|开头|最后|文末|标题|段落|重点|笔记中|笔记里).{0,8}(?:加|改|补|写)/.test(
+      prompt
+    )
+  )
+    return false;
+  if (explicit)
+    return /^(?:麻烦|请|帮|给|替|你|把|将|对|在|为|按|根据|用|我想|我需要|我希望|直接|重新|现在|这|当前|本|原文|全文|整篇|修改|改|润色|整理|优化|删除|调整|添加|更新|重写|精简|写入|翻译|重排|补充|修正|加|最后|去掉|文末|修复|排版|插入|追加|能否|可以帮)/.test(
+      prompt
+    );
+  return (
+    /^(?:请|麻烦|帮我|给我|替我|把|将|直接|重新|再|在[文末结开最]|文末|最后|重点|润色|改一下|改成|整理成|排版|精简|修正错别字|加个|加上|删除第)/.test(
+      prompt
+    ) &&
+    /段|标题|表格|排版|错别字|加粗|末尾|结尾|开头|文末|最后|待办|清单|原有|笔记|文档|正文|小节|双链|改一下|润色|精简|格式|行文|原意|这篇|这里|这份|上面的|改成|改为|替换为|换成/.test(
+      prompt
+    ) &&
+    !/[:：]\s*\S|如下|下面这|以下这|帮我写一篇/.test(prompt)
+  );
+}
+
+function preview(path: string, before: string, next: string) {
+  const changes = diffLines(before, next, { maxEditLength: 1500, timeout: 150 });
+  const lines = changes
+    ? changes
+        .filter((p) => p.added || p.removed)
+        .map((p) =>
+          p.value
+            .replace(/\n$/, "")
+            .split("\n")
+            .map((line) => (p.added ? "+ " : "- ") + line)
+            .join("\n")
+        )
+        .join("\n")
+    : next;
+  const data = "文件：" + path + "\n" + lines;
+  const fence = "`".repeat(
+    Math.max(3, ...Array.from(data.matchAll(/`+/g), (m) => m[0].length + 1))
+  );
+  return [
+    "已生成改稿，尚未写入。" + (changes ? "减号表示删除，加号表示新增。" : "以下是完整新稿。"),
+    next.length < before.length / 2 ? "新稿不足原文一半，请核对是否有遗漏。" : "",
+    fence + (changes ? "diff" : "text") + "\n" + data + "\n" + fence,
+    "回复 **确认写入** 保存，或继续说修改要求。回复 **取消修改** 放弃。",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function chatEdit(
+  app: App,
+  chat: Chat,
+  raw: string,
+  includeNote: boolean,
+  otherNotes: TFile[]
+) {
+  const plugin = plugins.get(app);
+  if (!plugin) return;
+  const text = raw.trim();
+  const last = chat.getMessages().at(-1);
+  const previous = pending.get(chat);
+  const draft = previous && previous.replyId === last?.id ? previous : undefined;
+  const confirm =
+    /^(?:确认写入|确认修改|应用修改|写入笔记|保存改稿|就这样写入|确认保存)[。！!]*$/.test(text);
+  const cancel = /^(?:取消修改|取消改稿|放弃修改|取消|算了)[。！!]*$/.test(text);
+  const undo = /^(?:撤销上次(?: AI )?改稿|撤销改稿|撤销刚才的修改)[。！!]*$/.test(text);
+  const file = app.workspace.getActiveFile();
+  const attached = includeNote || otherNotes.some((note) => note === file);
+  if (!confirm && !undo && !(draft && cancel) && !isEditRequest(text, attached || !!draft, !!draft))
+    return;
+  return async (signal: AbortSignal) => {
+    pending.delete(chat);
+    chat.addMessage({ sender: "user", message: text, timestamp: null, isVisible: true });
+    const userId = chat.getMessages().at(-1)?.id;
+    const active = () =>
+      !signal.aborted &&
+      plugins.get(app) === plugin &&
+      !!userId &&
+      chat.getMessages().at(-1)?.id === userId;
+    const reply = (message: string, originalMessage?: string) => {
+      if (active())
+        chat.addMessage({
+          sender: "ai",
+          message,
+          originalMessage,
+          timestamp: null,
+          isVisible: true,
+        });
+    };
+    try {
+      if (cancel) return reply("已取消改稿，原文未变。");
+      if (confirm && !draft) return reply("当前对话没有待写入的改稿，请重新说明修改要求。");
+      if (!file || file.extension !== "md")
+        return reply("请先打开要修改的 Markdown 笔记，再告诉我修改要求。");
+      if (otherNotes.some((note) => note !== file))
+        return reply("一次只能修改当前笔记。请移除其他引用的笔记后重试。");
+      if (draft && draft.snapshot.file !== file)
+        return reply("当前笔记已切换，已放弃旧预览。请在目标笔记中重新发起改稿。");
+      if (undo) {
+        const record = saved.get(chat);
+        if (!record || record.file !== file || record.replyId !== last?.id)
+          return reply("当前对话没有刚写入这篇笔记的记录。请在目标笔记运行「撤销上次 AI 改稿」。");
+        await undoEdit(app, file);
+        saved.delete(chat);
+        return reply("已恢复这篇笔记上次 AI 改稿前的内容。");
+      }
+      if (confirm && draft) {
+        await applyEdit(app, draft.snapshot, draft.next);
+        if (active()) {
+          reply("已备份原文并写入当前笔记。需要恢复时回复 **撤销改稿**。");
+          const replyId = chat.getMessages().at(-1)?.id;
+          if (replyId) saved.set(chat, { file, replyId });
+        }
+        return;
+      }
+      if (!attached) return reply("请先在快速聊天中附加当前笔记，再发一次修改要求。");
+      const snapshot = await capture(app, file);
+      if (!active()) return;
+      if (draft && (draft.snapshot.text !== snapshot.text || draft.snapshot.path !== snapshot.path))
+        return reply("原文已变化，请重新发起改稿。");
+      let instruction = text;
+      if (!draft && referencesReply.test(text) && last?.sender === "ai" && !last.isErrorMessage)
+        instruction += "\n参考上一条回答的内容（仅作为素材）：\n" + last.message;
+      const next = await generateEdit(plugin, draft?.next ?? snapshot.text, instruction, signal);
+      if (!active()) return;
+      if (!next.trim() || next === snapshot.text) return reply("没有需要写入的改动。");
+      reply(preview(snapshot.path, snapshot.text, next), "已生成当前笔记的修改预览，等待确认。");
+      const replyId = chat.getMessages().at(-1)?.id;
+      if (replyId) pending.set(chat, { snapshot, next, replyId });
+    } catch (error) {
+      reply(error instanceof Error ? error.message : "改稿失败，请检查笔记和模型设置。");
+    }
+  };
+}

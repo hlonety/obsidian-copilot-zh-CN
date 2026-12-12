@@ -2,6 +2,7 @@ import type CopilotPlugin from "@/main";
 import { App, Modal, Notice, TFile } from "obsidian";
 import { diffLines } from "diff";
 import { generateEdit, modelLabel } from "./generate";
+import { attachChatEditor } from "./conversation";
 import { applyEdit, capture, undoEdit } from "./storage";
 
 const editors = new WeakMap<App, (draft: string, undo: boolean) => void>();
@@ -28,6 +29,7 @@ export function registerNoteEditor(plugin: CopilotPlugin) {
     editors.delete(app);
     current?.close();
   });
+  attachChatEditor(plugin);
   plugin.addCommand({
     id: "zh-edit-note",
     name: "改当前笔记",
