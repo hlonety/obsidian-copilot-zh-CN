@@ -23,20 +23,35 @@ export function attachChatEditor(plugin: CopilotPlugin) {
 }
 
 const currentNote =
-  /(?:当前|这篇|这份|这个|正在打开的|打开的|本篇|本)(?:的)?(?:笔记|文档|文章|正文|文件|内容)|原文|全文|整篇|笔记里|笔记中/;
+  /(?:当前|这篇|这份|这个|正在打开的|打开的|本篇|本)(?:的)?(?:笔记|文档|文章|正文|文件|内容)|原文|全文|整篇|(?:笔记|文档)[里中]|(?:向|往|在)(?:文档|笔记)/;
 const action =
-  /修改|改写|改成|改为|改一下|改一改|改掉|改下|改好|改正|改动|整理|重排|排版|润色|重写|重构|精简|优化|调整|加粗|增加|加上|加个|添加|补充|追加|写入|写到|写进|插入|放进|放到|替换|换成|删掉|删除|去掉|移除|修正|纠正|修复|合并|拆分|转成|转换|翻译成|更新|扩写|缩写|标红|加到|加进|改笔记|改文档/;
+  /修改|改写|改成|改为|改一下|改一改|改掉|改下|改好|改正|改动|整理|重排|排版|润色|重写|重构|精简|优化|调整|加粗|增加|加上|加个|添加|补充|追加|写入|写到|写进|写上|写下|插入|放进|放到|替换|换成|删掉|删除|去掉|移除|修正|纠正|修复|合并|拆分|转成|转换|翻译成|更新|扩写|缩写|标红|加到|加进|改笔记|改文档/;
 const advice =
   /怎么|怎样|如何|为什么|能不能教|教我|建议|示例|举例|解释|是否|什么是|有什么|不(?:要|用|必|需|能|许)(?:直接|实际|真的|帮我|你)?(?:改|动|写|编辑|更新|处理|删|替换|润色|整理)|别(?:改|动|写|删)|仅供|只(?:需|要)?(?:回答|分析|告诉|给|说|看|读|总结)|假如|假设|如果|[吗么][?？。！!]*$/;
-const referencesReply = /上面(?:的|这)|刚才(?:的|那)|上一条|你的回答|你说的|上述|以上内容|这个回答/;
+const referencesReply =
+  /上面(?:的|这)|刚才(?:的|那)|上一条|你的回答|你说的|上述|以上内容|这个回答|这首诗|这段话/;
+
+function editInstruction(text: string) {
+  const raw = text.trim();
+  const request = raw.replace(/^(?:请问)?你?(?:能不能|可不可以|能否|可以|能)\s*/, "");
+  const task = request.replace(/(?:吗|么)?[？?。！!]*$/, "").trim();
+  if (request !== raw && /^(?:请你)?(?:帮我|替我|给我)/.test(task)) return task;
+  if (request === raw || !currentNote.test(task)) return raw;
+  const content = task
+    .match(/(?:笔记|文档)[中里内]?\s*(?:写[入上下]?|添加|追加|插入|补充)\s*([\s\S]*)$/)?.[1]
+    ?.trim();
+  const hasContent = content && !/^(?:一些)?(?:内容|文字|文本|东西)$/.test(content);
+  if (hasContent || /(?:把|将).+(?:写到|写进|加到|放进|放到|写入|插入)/.test(task))
+    return "请" + task;
+  return raw;
+}
 
 export function isEditRequest(text: string, hasNote: boolean, revising: boolean) {
-  const prompt = text
-    .trim()
-    .replace(/^(?:能不能|能否|可以)(?:请你)?(帮我|替我|给我)(.+?)吗[？?。]*$/, "$1$2");
+  const prompt = editInstruction(text);
   if (
     !prompt ||
     /^[/@>#`"“「]/.test(prompt) ||
+    /(?:不要|禁止|请勿|别)(?:向|往|在).{0,12}(?:写|改|加|删)/.test(prompt) ||
     advice.test(prompt) ||
     /其他笔记|所有笔记|多篇笔记|整个库|新建笔记|另存为|删除(?:当前|这篇|这个)?(?:笔记|文档|文件)[。！! ]*$/.test(
       prompt
@@ -55,11 +70,16 @@ export function isEditRequest(text: string, hasNote: boolean, revising: boolean)
     return true;
   if (
     !action.test(prompt) &&
-    !/改(?:这|当前|本|一|下|文|笔)|(?:当前笔记|这篇笔记|文档)(?:直接)?改|(?:末尾|结尾|开头|最后|文末|标题|段落|重点|笔记中|笔记里).{0,8}(?:加|改|补|写)/.test(
+    !/改(?:这|当前|本|一|下|文|笔)|(?:当前笔记|这篇笔记|文档)(?:直接)?改|(?:末尾|结尾|开头|最后|文末|标题|段落|重点|笔记中|笔记里|文档中|文档里).{0,8}(?:加|改|补|写)/.test(
       prompt
     )
   )
     return false;
+  if (
+    explicit &&
+    /^(?:请|你|向|往|在|帮我|给我|替我|麻烦).*(?:文档|笔记)(?:里|中|内)?(?:写|加|补)/.test(prompt)
+  )
+    return true;
   if (explicit)
     return /^(?:麻烦|请|帮|给|替|你|把|将|对|在|为|按|根据|用|我想|我需要|我希望|直接|重新|现在|这|当前|本|原文|全文|整篇|修改|改|润色|整理|优化|删除|调整|添加|更新|重写|精简|写入|翻译|重排|补充|修正|加|最后|去掉|文末|修复|排版|插入|追加|能否|可以帮)/.test(
       prompt
@@ -174,7 +194,7 @@ export function chatEdit(
       if (!active()) return;
       if (draft && (draft.snapshot.text !== snapshot.text || draft.snapshot.path !== snapshot.path))
         return reply("原文已变化，请重新发起改稿。");
-      let instruction = text;
+      let instruction = editInstruction(text);
       if (!draft && referencesReply.test(text) && last?.sender === "ai" && !last.isErrorMessage)
         instruction += "\n参考上一条回答的内容（仅作为素材）：\n" + last.message;
       const next = await generateEdit(plugin, draft?.next ?? snapshot.text, instruction, signal);

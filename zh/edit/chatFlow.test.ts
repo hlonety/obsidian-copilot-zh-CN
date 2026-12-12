@@ -16,22 +16,27 @@ jest.mock("@/modelManagement", () => ({
   }),
   configuredModelToCustomModel: () => ({ name: "local" }),
 }));
+const mockInvoke = jest.fn();
 jest.mock("@/LLMProviders/chatModelManager", () => ({
   __esModule: true,
   default: {
     getInstance: () => ({
       createModelInstanceFromBridged: async () => ({
-        invoke: async () => ({ text: JSON.stringify({ markdown: "周三开会" }) }),
+        invoke: mockInvoke,
       }),
     }),
   },
 }));
 
 describe("chatFlow", () => {
-  it("routes chat through a simulated model and restores exact original text using a verified backup", async () => {
+  it.each([
+    ["把周一改成周三", "---\nstatus: draft\n---\n", "周一开会\n", "周三开会"],
+    ["你能向文档中写入对酒当歌人生几何的诗句吗", "", "", "对酒当歌，人生几何！"],
+    ["请在这篇笔记里写一首诗", "---\nstatus: draft\n---\n", "", "对酒当歌，人生几何！"],
+  ])("previews, saves and undoes %s", async (request, header, body, answer) => {
+    mockInvoke.mockResolvedValue({ text: JSON.stringify({ markdown: answer }) });
     const file = Object.assign(new TFile(), { path: "周记.md", extension: "md" });
-    const header = "---\nstatus: draft\n---\n";
-    const original = header + "周一开会\n";
+    const original = header + body;
     let contents = original;
     const disk = new Map<string, string>();
     const plugin = {
@@ -71,10 +76,10 @@ describe("chatFlow", () => {
       await run(new AbortController().signal);
       return chat.getMessages().at(-1)?.message;
     };
-    expect(await send("把周一改成周三")).toContain("+ 周三开会");
+    expect(await send(request)).toContain("+ " + answer);
     expect(contents).toBe(original);
     expect(await send("确认写入")).toContain("已备份");
-    expect(contents).toBe(header + "周三开会\n");
+    expect(contents).toBe(header + answer + (body.endsWith("\n") ? "\n" : ""));
     expect(await send("撤销改稿")).toContain("已恢复");
     expect(contents).toBe(original);
     expect(disk.size).toBe(1);
