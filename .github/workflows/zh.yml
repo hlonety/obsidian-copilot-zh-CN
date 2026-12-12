@@ -57,14 +57,16 @@ jobs:
           set -euo pipefail
           test ! -e zh
           cp -r ../fork/zh .
+          test ! -e scripts/zh
+          cp -r ../fork/scripts/zh scripts/
           test "$(jq -r .version manifest.json)" = "$VERSION"
           test "$(jq -r .id manifest.json)" = copilot
           npm ci --ignore-scripts --no-audit --no-fund
-          node --test zh/test.mjs
+          node --test scripts/zh/test.mjs
           npx --no-install tsc -noEmit -skipLibCheck
           npm run typecheck --workspaces --if-present
           npm run build:tailwind
-          node zh/build.mjs
+          node scripts/zh/build.mjs
           node scripts/mobile-load-smoke.cjs
           jq '{count,used,untranslatedCandidates:(.missing|length)}' zh-report.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -97,7 +99,7 @@ jobs:
           git fetch --no-tags --depth=1 "https://github.com/$UPSTREAM.git" "refs/tags/$VERSION"
           test "$(git rev-parse FETCH_HEAD^{commit})" = "$SOURCE"
           git read-tree "$SOURCE"
-          git restore --staged --source=HEAD -- .github zh
+          git restore --staged --source=HEAD -- .github zh scripts/zh
           tree=$(git write-tree)
           if [[ "$tree" != "$(git rev-parse HEAD^{tree})" ]]; then
             git config user.name 'github-actions[bot]'
@@ -107,4 +109,4 @@ jobs:
           else
             head=$(git rev-parse HEAD)
           fi
-          gh release create "$VERSION" dist-zh/{main.js,manifest.json,styles.css,zh-report.json} --target "$head" --title "Copilot $VERSION 简体中文" --notes "非官方简体中文版本，基于 $UPSTREAM@$SOURCE。修改日期 $(date -u +%F)。翻译及构建脚本见源码 zh 目录，遵循 AGPL-3.0。未翻译的界面显示英文。"
+          gh release create "$VERSION" dist-zh/{main.js,manifest.json,styles.css,zh-report.json} --target "$head" --title "Copilot $VERSION 简体中文" --notes "非官方简体中文版本，基于 $UPSTREAM@$SOURCE。修改日期 $(date -u +%F)。翻译及构建脚本见源码 zh 和 scripts/zh 目录，遵循 AGPL-3.0。未翻译的界面显示英文。"

@@ -1,4 +1,3 @@
-/* eslint-disable obsidianmd/no-nodejs-modules -- Node-only build tooling */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { transform } from "./localize.mjs";

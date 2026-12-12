@@ -6,4 +6,4 @@
 
 每月 1 日和 16 日北京时间 10:23 检查官方稳定版本。仅下载新版本，构建通过后发布。词典按英文原文匹配，未覆盖的界面保留英文。zh-report.json 中 missing 包含品牌名、代码和文本片段等候选项，需人工核对后补译。未启用付费翻译服务。
 
-从仓库根目录使用 Node 22，执行 npm ci --ignore-scripts、node --test zh/test.mjs、npm run build:tailwind、node zh/build.mjs、node scripts/mobile-load-smoke.cjs。上游 npm run build 仍构建英文原版。翻译脚本仅在打包时处理界面源码，模板插值按原顺序写为 ${0}、${1} 等。
+从仓库根目录使用 Node 22，执行 npm ci --ignore-scripts、node --test scripts/zh/test.mjs、npm run build:tailwind、node scripts/zh/build.mjs、node scripts/mobile-load-smoke.cjs。上游 npm run build 仍构建英文原版。翻译脚本仅在打包时处理界面源码，模板插值按原顺序写为 ${0}、${1} 等。

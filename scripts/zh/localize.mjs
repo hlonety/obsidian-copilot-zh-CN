@@ -1,4 +1,3 @@
-/* eslint-disable obsidianmd/no-nodejs-modules -- Node-only build tooling */
 import ts from "typescript";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
