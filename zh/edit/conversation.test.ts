@@ -11,6 +11,10 @@ jest.mock("./storage", () => ({ applyEdit: jest.fn(), capture: jest.fn(), undoEd
 describe("conversation", () => {
   describe("isEditRequest()", () => {
     it.each([
+      "把拼音的字体放大些，太小了",
+      "请把注音字号调到0.9em",
+      "把标题的字调小一点",
+      "拼音再大一点",
       "帮我把当前笔记整理成表格",
       "你能向文档中写入对酒当歌人生几何的诗句吗",
       "能不能在文档里写上今天的计划？",
@@ -36,6 +40,10 @@ describe("conversation", () => {
       "改当前笔记，把明天改成周五",
     ])("handles %s", (text) => expect(isEditRequest(text, true, false)).toBe(true));
     it.each([
+      "拼音字体怎么放大？",
+      "把拼音的字体放大些可以吗？只告诉我方法",
+      "不要放大拼音字号",
+      "把手机系统字体放大些",
       "怎样才能改当前笔记？",
       "怎么修改当前笔记",
       "不要修改当前笔记，只给建议",
@@ -110,6 +118,53 @@ describe("conversation", () => {
     it("does not submit unattached content", async () => {
       await send("改当前笔记", false);
       expect(capture).not.toHaveBeenCalled();
+    });
+    it("resolves a numbered choice and a short follow-up from a note edit", async () => {
+      const say = (sender: string, message: string) =>
+        chat.addMessage({ sender, message, timestamp: null, isVisible: true });
+      say("user", "帮我把当前笔记整理成表格");
+      say("ai", "方法一：按日期分组。方法二：按负责人分组。");
+      say("user", "就用方法二");
+      say("ai", "请手工替换。");
+      await send("你直接帮我执行呀");
+      const instruction = jest.mocked(generateEdit).mock.calls[0][2];
+      expect(instruction).toContain("按负责人分组");
+      expect(instruction).toContain("就用方法二");
+    });
+    it("does not execute an unrelated proposal", () => {
+      chat.addMessage({
+        sender: "user",
+        message: "哪家餐厅好？",
+        timestamp: null,
+        isVisible: true,
+      });
+      chat.addMessage({
+        sender: "ai",
+        message: "方法一：在家吃。方法二：出门。",
+        timestamp: null,
+        isVisible: true,
+      });
+      expect(chatEdit(plugin.app, chat, "就用方法二", true, [])).toBeUndefined();
+      expect(generateEdit).not.toHaveBeenCalled();
+    });
+    it("asks for the missing edit rather than acting on a different note", async () => {
+      const other = Object.assign(new TFile(), { path: "旧稿.md" });
+      chat.addMessage({
+        message: "把拼音字体放大",
+        sender: "user",
+        timestamp: null,
+        isVisible: true,
+        context: { notes: [other], urls: [] },
+      });
+      chat.addMessage({
+        message: "方法二：内联样式",
+        sender: "ai",
+        timestamp: null,
+        isVisible: true,
+      });
+      expect(await send("请直接帮我执行")).toContain("没找到");
+      expect(generateEdit).not.toHaveBeenCalled();
+      expect(applyEdit).not.toHaveBeenCalled();
     });
     it.each([
       ["full", "新稿", true],
