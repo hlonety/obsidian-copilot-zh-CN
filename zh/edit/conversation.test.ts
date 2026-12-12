@@ -1,7 +1,7 @@
 import type CopilotPlugin from "@/main";
 import type { ChatMessage } from "@/types/message";
 import { TFile } from "obsidian";
-import { attachChatEditor, chatEdit, isEditRequest } from "./conversation";
+import { attachChatEditor, chatEdit, isEditRequest, editAction } from "./conversation";
 import { generateEdit } from "./generate";
 import { applyEdit, undoEdit, capture } from "./storage";
 
@@ -64,7 +64,7 @@ describe("conversation", () => {
     const file = Object.assign(new TFile(), { path: "工作.md", extension: "md" });
     let active = file;
     const plugin = {
-      app: { workspace: { getActiveFile: () => active } },
+      app: { workspace: { getActiveFile: () => active }, loadLocalStorage: jest.fn() },
       register: jest.fn(),
     } as unknown as CopilotPlugin;
     let messages: ChatMessage[] = [];
@@ -101,7 +101,8 @@ describe("conversation", () => {
       expect(applyEdit).toHaveBeenCalledWith(
         plugin.app,
         expect.objectContaining({ text: "原文" }),
-        "短稿"
+        "短稿",
+        expect.any(Function)
       );
       await send("撤销改稿");
       expect(undoEdit).toHaveBeenCalledWith(plugin.app, file);
@@ -109,6 +110,28 @@ describe("conversation", () => {
     it("does not submit unattached content", async () => {
       await send("改当前笔记", false);
       expect(capture).not.toHaveBeenCalled();
+    });
+    it.each([
+      ["full", "新稿", true],
+      ["append", "原文追加", true],
+      ["append", "重写", false],
+      ["ask", "原文追加", false],
+    ] as const)("handles %s with %s", async (mode, next, write) => {
+      jest.mocked(plugin.app.loadLocalStorage).mockReturnValue(mode);
+      jest.mocked(generateEdit).mockResolvedValue(next);
+      await send("帮我润色当前笔记");
+      expect(applyEdit).toHaveBeenCalledTimes(write ? 1 : 0);
+      expect(editAction(chat, messages.at(-1)?.id)).toBe(write ? "undo" : "review");
+      expect(editAction(chat, "different")).toBeUndefined();
+    });
+    it("stops automatic writing when the user switches notes mid-generation", async () => {
+      jest.mocked(plugin.app.loadLocalStorage).mockReturnValue("full");
+      jest.mocked(generateEdit).mockImplementationOnce(async () => {
+        active = Object.assign(new TFile(), { path: "其他.md", extension: "md" });
+        return "新稿";
+      });
+      await send("帮我润色当前笔记");
+      expect(applyEdit).not.toHaveBeenCalled();
     });
     it("cannot confirm a cancelled draft", async () => {
       await send("帮我润色当前笔记");

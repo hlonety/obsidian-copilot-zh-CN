@@ -53,8 +53,9 @@ function locations(app: App, path: string) {
   return { dir, pointer: dir + "/" + sha256(path) + ".latest" };
 }
 
-async function replace(app: App, snapshot: Snapshot, next: string) {
+async function replace(app: App, snapshot: Snapshot, next: string, valid?: () => boolean) {
   await app.vault.process(snapshot.file, (current) => {
+    if (valid && !valid()) throw new Error("对话、笔记或授权已变化，已停止写入。");
     assertCurrent(app, snapshot, current);
     return next;
   });
@@ -63,7 +64,8 @@ async function replace(app: App, snapshot: Snapshot, next: string) {
 export async function applyEdit(
   app: App,
   snapshot: Snapshot,
-  next: string
+  next: string,
+  valid?: () => boolean
 ): Promise<{ backup: string }> {
   return guarded(snapshot.file, async () => {
     const { path, text } = snapshot;
@@ -82,7 +84,7 @@ export async function applyEdit(
     const backup = dir + "/" + id + ".json";
     await adapter.write(backup, record);
     if ((await adapter.read(backup)) !== record) throw new Error("原文备份校验失败，未修改笔记。");
-    await replace(app, snapshot, next);
+    await replace(app, snapshot, next, valid);
     try {
       await adapter.write(pointer, id);
       if ((await adapter.read(pointer)) !== id) throw new Error();

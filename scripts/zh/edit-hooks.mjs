@@ -14,22 +14,44 @@ export function connectEditor(file, source) {
   }
   if (path.endsWith("/apps/obsidian/src/components/Chat.tsx")) {
     const anchor = "if (!inputMessage && selectedImages.length === 0) return;";
+    const endInput = "onRemoveSelectedText={dismissSelection}\n        />";
+    source = insert(
+      source,
+      "const handleSendMessage = async ({",
+      "const handleSendMessage = async ({ approvalText,"
+    );
+    source = insert(
+      source,
+      "toolCalls?: string[];",
+      "approvalText?: string; toolCalls?: string[];"
+    );
+    source = insert(
+      source,
+      endInput,
+      endInput +
+        `
+        <ApprovalBar app={app} busy={loading} action={editAction(chatUIState,chatHistory.at(-1)?.id)}
+          run={(approvalText)=>void handleSendMessage({approvalText})} />`
+    );
     const handler = `
-    if (routeEdit(app, inputMessage, selectedImages.length)) {
+    if (!approvalText && routeEdit(app, inputMessage, selectedImages.length)) {
       if (!selectedImages.length) setInputMessage("");
       return;
     }
-    const edit = chatEdit(app, chatUIState, inputMessage, includeActiveNote, [...contextNotes, ...(passedContextNotes || [])]);
+    const edit = chatEdit(app, chatUIState, approvalText ?? inputMessage, includeActiveNote, approvalText ? [] : [...contextNotes, ...(passedContextNotes || [])]);
+    if (approvalText && !edit) return;
     if (edit) {
       if (loading) return;
-      if (selectedImages.length || selectedTextContexts.length || contextFolders?.length || contextTags?.length || webTabs?.length) {
+      if (!approvalText && (selectedImages.length || selectedTextContexts.length || contextFolders?.length || contextTags?.length || webTabs?.length)) {
         new Notice("整篇改稿只使用当前笔记，请先移除其他上下文和选区。");
         return;
       }
       const controller = new AbortController();
       setAbortController(controller);
-      setInputMessage("");
-      updateUserMessageHistory(inputMessage);
+      if (!approvalText) {
+        setInputMessage("");
+        updateUserMessageHistory(inputMessage);
+      }
       safeSet.setLoading(true);
       try {
         await edit(controller.signal);
@@ -44,8 +66,13 @@ export function connectEditor(file, source) {
     }`;
     return (
       'import { routeEdit } from "../../../../zh/edit/entry";\n' +
-      'import { chatEdit } from "../../../../zh/edit/conversation";\n' +
-      insert(source, anchor, anchor + handler)
+      'import { chatEdit, editAction } from "../../../../zh/edit/conversation";\n' +
+      'import { ApprovalBar } from "../../../../zh/edit/ApprovalBar";\n' +
+      insert(
+        source,
+        anchor,
+        "if (!approvalText && !inputMessage && selectedImages.length === 0) return;" + handler
+      )
     );
   }
   return source;

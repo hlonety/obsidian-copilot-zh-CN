@@ -56,6 +56,13 @@ describe("storage", () => {
     });
   });
   describe("applyEdit()", () => {
+    it("rechecks permission at the atomic write boundary", async () => {
+      const { app, file, vault } = fixture();
+      await expect(applyEdit(app, await capture(app, file), "改稿", () => false)).rejects.toThrow(
+        "停止写入"
+      );
+      expect(await vault.read()).toBe("原文");
+    });
     it("stores a verified, recoverable backup before changing a note", async () => {
       const { app, file, vault, adapter } = fixture();
       const { backup } = await applyEdit(app, await capture(app, file), "新版");

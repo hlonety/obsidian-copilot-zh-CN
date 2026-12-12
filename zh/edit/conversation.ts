@@ -3,6 +3,7 @@ import type { ChatUIState } from "@/state/ChatUIState";
 import type { App, TFile } from "obsidian";
 import { diffLines } from "diff";
 import { generateEdit } from "./generate";
+import { automatic, readMode } from "./approval";
 import { applyEdit, capture, undoEdit, type Snapshot } from "./storage";
 
 type Chat = Pick<ChatUIState, "getMessages" | "addMessage">;
@@ -14,6 +15,12 @@ interface Draft {
 const plugins = new WeakMap<App, CopilotPlugin>();
 const pending = new WeakMap<Chat, Draft>();
 const saved = new WeakMap<Chat, { file: TFile; replyId: string }>();
+
+export function editAction(chat: Chat, lastId?: string) {
+  if (!lastId) return;
+  if (pending.get(chat)?.replyId === lastId) return "review";
+  if (saved.get(chat)?.replyId === lastId) return "undo";
+}
 
 export function attachChatEditor(plugin: CopilotPlugin) {
   plugins.set(plugin.app, plugin);
@@ -117,7 +124,7 @@ function preview(path: string, before: string, next: string) {
     "已生成改稿，尚未写入。" + (changes ? "减号表示删除，加号表示新增。" : "以下是完整新稿。"),
     next.length < before.length / 2 ? "新稿不足原文一半，请核对是否有遗漏。" : "",
     fence + (changes ? "diff" : "text") + "\n" + data + "\n" + fence,
-    "回复 **确认写入** 保存，或继续说修改要求。回复 **取消修改** 放弃。",
+    "在输入框下方点「批准写入」或「放弃」，也可以继续说修改要求。",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -144,6 +151,7 @@ export function chatEdit(
   const attached = includeNote || otherNotes.some((note) => note === file);
   if (!confirm && !undo && !(draft && cancel) && !isEditRequest(text, attached || !!draft, !!draft))
     return;
+  const mode = readMode(app);
   return async (signal: AbortSignal) => {
     pending.delete(chat);
     chat.addMessage({ sender: "user", message: text, timestamp: null, isVisible: true });
@@ -180,15 +188,22 @@ export function chatEdit(
         saved.delete(chat);
         return reply("已恢复这篇笔记上次 AI 改稿前的内容。");
       }
-      if (confirm && draft) {
-        await applyEdit(app, draft.snapshot, draft.next);
+      const save = async (snapshot: Snapshot, next: string, auto: boolean) => {
+        const valid = () =>
+          active() && app.workspace.getActiveFile() === file && (!auto || readMode(app) === mode);
+        if (!valid()) return reply("笔记或权限已切换，未写入。");
+        await applyEdit(app, snapshot, next, valid);
         if (active()) {
-          reply("已备份原文并写入当前笔记。需要恢复时回复 **撤销改稿**。");
+          reply(
+            (auto ? "已自动写入，已备份原文。" : "已备份原文并写入当前笔记。") +
+              "可在输入框下方点「撤销」。"
+          );
           const replyId = chat.getMessages().at(-1)?.id;
           if (replyId) saved.set(chat, { file, replyId });
         }
         return;
-      }
+      };
+      if (confirm && draft) return await save(draft.snapshot, draft.next, false);
       if (!attached) return reply("请先在快速聊天中附加当前笔记，再发一次修改要求。");
       const snapshot = await capture(app, file);
       if (!active()) return;
@@ -200,6 +215,10 @@ export function chatEdit(
       const next = await generateEdit(plugin, draft?.next ?? snapshot.text, instruction, signal);
       if (!active()) return;
       if (!next.trim() || next === snapshot.text) return reply("没有需要写入的改动。");
+      if (automatic(mode, snapshot.text, next)) {
+        await save(snapshot, next, true);
+        return;
+      }
       reply(preview(snapshot.path, snapshot.text, next), "已生成当前笔记的修改预览，等待确认。");
       const replyId = chat.getMessages().at(-1)?.id;
       if (replyId) pending.set(chat, { snapshot, next, replyId });

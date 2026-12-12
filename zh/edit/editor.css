@@ -1,3 +1,39 @@
+.copilot-zh-approval {
+  flex: 0 0 auto;
+  padding: 5px 2px 2px;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.copilot-zh-approval .zh-mode-row,
+.copilot-zh-approval .zh-review-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.copilot-zh-approval .zh-mode-row > span {
+  flex: 1;
+  font-size: var(--font-ui-smaller);
+  line-height: 1.35;
+}
+.copilot-zh-approval select {
+  width: auto;
+  flex: none;
+  font-size: var(--font-ui-small);
+  min-height: 36px;
+}
+.copilot-zh-approval[data-mode="full"] select {
+  color: var(--text-warning);
+}
+.copilot-zh-approval button {
+  min-height: 38px;
+  width: auto;
+}
+.copilot-zh-approval .zh-review-row {
+  margin-top: 5px;
+}
+.copilot-zh-approval .zh-review-row button {
+  flex: 1;
+}
 .modal.copilot-zh-editor {
   width: min(680px, 96vw);
 }

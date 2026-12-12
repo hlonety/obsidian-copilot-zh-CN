@@ -14,6 +14,9 @@ test("register edit commands and intercept the shortcut before normal chat", () 
     if (file === "main.ts") assert.match(result, /registerNoteEditor\(this\)/);
     else {
       assert.doesNotMatch(result, /copilot-zh-trigger/);
+      assert.ok(result.indexOf("<ApprovalBar ") > result.indexOf("<ChatInput"));
+      assert.match(result, /if \(!approvalText\) \{\s+setInputMessage/);
+      transformSync(result, { loader: "tsx" });
       assert.match(result, /await edit\(controller.signal\)/);
       assert.ok(result.indexOf("chatEdit(app,") < result.indexOf("chatUIState.sendMessage("));
       assert.ok(
