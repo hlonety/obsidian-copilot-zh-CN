@@ -7,11 +7,18 @@ if (config.split("plugins: [").length !== 2) throw Error("Review upstream build 
 const out = "apps/obsidian/esbuild.zh.mjs";
 writeFileSync(
   out,
-  'import zh from "../../scripts/zh/localize.mjs";\n' + config.replace("plugins: [", "plugins: [zh,"),
+  'import zh from "../../scripts/zh/localize.mjs";\n' +
+    config.replace("plugins: [", "plugins: [zh,"),
   { flag: "wx" }
 );
 try {
   execFileSync(process.execPath, [out, "production"], { stdio: "inherit" });
+  const marker = "/* Copilot zh editor */";
+  const css = readFileSync("styles.css", "utf8").split(marker)[0].trimEnd();
+  writeFileSync(
+    "styles.css",
+    css + "\n" + marker + "\n" + readFileSync("zh/edit/editor.css", "utf8")
+  );
 } finally {
   unlinkSync(out);
 }

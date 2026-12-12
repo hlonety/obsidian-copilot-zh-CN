@@ -3,6 +3,25 @@ import assert from "node:assert/strict";
 import { transform } from "./localize.mjs";
 import { transformSync } from "esbuild";
 import { runInNewContext } from "node:vm";
+import { readFileSync } from "node:fs";
+import { connectEditor } from "./edit-hooks.mjs";
+
+test("register edit commands and intercept the shortcut before normal chat", () => {
+  for (const file of ["main.ts", "components/Chat.tsx"]) {
+    const path = "/apps/obsidian/src/" + file;
+    const source = readFileSync("." + path, "utf8").replaceAll("\r\n", "\n");
+    const result = connectEditor(path, source);
+    if (file === "main.ts") assert.match(result, /registerNoteEditor\(this\)/);
+    else {
+      assert.match(result, /改当前笔记/);
+      assert.ok(
+        result.indexOf("routeEdit(app,") > 0 &&
+          result.indexOf("routeEdit(app,") < result.indexOf("chatUIState.sendMessage(")
+      );
+    }
+    assert.throws(() => connectEditor(path, ""), /Review Copilot/);
+  }
+});
 test("use Chinese only in Simplified Chinese and preserve command IDs", () => {
   const input = 'const COMMAND_NAMES = {save:"Save"}; [COMMAND_NAMES.save,"Save"]';
   const { contents } = transform(input, "constants.ts", dict);

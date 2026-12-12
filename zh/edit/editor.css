@@ -1,0 +1,62 @@
+.copilot-zh-trigger {
+  align-self: flex-start;
+  margin: 0 0 6px;
+  min-height: 32px;
+  font-size: var(--font-ui-small);
+  color: var(--text-accent);
+}
+.modal.copilot-zh-editor {
+  width: min(680px, 96vw);
+}
+.copilot-zh-editor .zh-path,
+.copilot-zh-editor .zh-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  margin: 0 0 12px;
+}
+.copilot-zh-editor textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: 16px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+.copilot-zh-editor .zh-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 0 4px;
+}
+.copilot-zh-editor button {
+  min-height: 40px;
+}
+.copilot-zh-editor .zh-diff {
+  max-height: 46vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+.copilot-zh-editor .zh-diff > * {
+  display: block;
+  padding: 8px 12px;
+}
+.copilot-zh-editor .zh-diff strong {
+  font-size: var(--font-ui-small);
+}
+.copilot-zh-editor .zh-add {
+  background: rgba(var(--color-green-rgb), 0.12);
+  border-inline-start: 3px solid var(--color-green);
+}
+.copilot-zh-editor .zh-del {
+  background: rgba(var(--color-red-rgb), 0.12);
+  border-inline-start: 3px solid var(--color-red);
+}
+.copilot-zh-editor .zh-warning {
+  color: var(--text-error);
+}

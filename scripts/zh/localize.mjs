@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { connectEditor } from "./edit-hooks.mjs";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const display =
@@ -142,7 +143,10 @@ export default {
       for (const key of result.used) used.add(key);
       for (const key of result.missing) missing.add(key);
       count += result.count;
-      return { contents: result.contents, loader: path.endsWith(".tsx") ? "tsx" : "ts" };
+      return {
+        contents: connectEditor(path, result.contents.replaceAll("\r\n", "\n")),
+        loader: path.endsWith(".tsx") ? "tsx" : "ts",
+      };
     });
     build.onEnd((result) => {
       if (result.errors.length) return;
