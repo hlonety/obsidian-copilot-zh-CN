@@ -1,0 +1,110 @@
+name: Copilot 简体中文
+on:
+  schedule:
+    - cron: '23 2 1,16 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: zh-stable
+  cancel-in-progress: false
+env:
+  UPSTREAM: logancyang/obsidian-copilot
+jobs:
+  check:
+    if: github.repository == 'hlonety/obsidian-copilot-zh-CN' && github.ref == 'refs/heads/zh-CN'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.latest.outputs.version }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          current=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft==false and .prerelease==false)][0].tag_name // "0.0.0"')
+          echo "当前版本 $current，官方版本 $version" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$current" != "$version" && $(printf '%s\n' "$current" "$version" | sort -V | tail -1) == "$version" ]]; then
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+  build:
+    needs: check
+    if: needs.check.outputs.version != ''
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: fork
+      - uses: actions/checkout@v4
+        id: source
+        with:
+          repository: logancyang/obsidian-copilot
+          ref: refs/tags/${{ needs.check.outputs.version }}
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: source
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          test ! -e zh
+          cp -r ../fork/zh .
+          test "$(jq -r .version manifest.json)" = "$VERSION"
+          test "$(jq -r .id manifest.json)" = copilot
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test zh/test.mjs
+          npx --no-install tsc -noEmit -skipLibCheck
+          npm run typecheck --workspaces --if-present
+          npm run build:tailwind
+          node zh/build.mjs
+          node scripts/mobile-load-smoke.cjs
+          jq '{count,used,untranslatedCandidates:(.missing|length)}' zh-report.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: copilot-zh
+          path: |
+            source/main.js
+            source/manifest.json
+            source/styles.css
+            source/zh-report.json
+          if-no-files-found: error
+  publish:
+    needs: [check,build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: copilot-zh
+          path: dist-zh
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          SOURCE: ${{ needs.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags --depth=1 "https://github.com/$UPSTREAM.git" "refs/tags/$VERSION"
+          test "$(git rev-parse FETCH_HEAD^{commit})" = "$SOURCE"
+          git read-tree "$SOURCE"
+          git restore --staged --source=HEAD -- .github zh
+          tree=$(git write-tree)
+          if [[ "$tree" != "$(git rev-parse HEAD^{tree})" ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            head=$(git commit-tree "$tree" -p HEAD -p "$SOURCE" -m "Keep Chinese builds aligned with stable Copilot $VERSION" -m "Tested: localization, typecheck, production bundle and mobile smoke")
+            git push origin "$head:refs/heads/zh-CN"
+          else
+            head=$(git rev-parse HEAD)
+          fi
+          gh release create "$VERSION" dist-zh/{main.js,manifest.json,styles.css,zh-report.json} --target "$head" --title "Copilot $VERSION 简体中文" --notes "非官方简体中文版本，基于 $UPSTREAM@$SOURCE。修改日期 $(date -u +%F)。翻译及构建脚本见源码 zh 目录，遵循 AGPL-3.0。未翻译的界面显示英文。"
