@@ -47,7 +47,8 @@ import { NO_SAVED_CHAT_STATES, type SavedChatStates } from "./chatExtension";
 import type { MemorySave } from "@/agents/memorySaves";
 import { restoreAgentMentions } from "@/agents/agentMentions";
 import { GLOBAL_SCOPE } from "./scope";
-import type { AgentChatMessage, BackendId, ModelSelection, SessionUsage } from "./types";
+import type { AgentChatMessage, BackendId, ChatReply, ModelSelection, SessionUsage } from "./types";
+import { summarizeLastMessage } from "./chatReply";
 
 const SAFE_FILENAME_BYTE_LIMIT = 100;
 const AGENT_FILENAME_PREFIX = "agent__";
@@ -263,6 +264,7 @@ export interface LoadedAgentChat {
 
 export class AgentChatPersistenceManager {
   private readonly loadedTranscripts = new Map<TAbstractFile | string, string>();
+  private readonly previews = new WeakMap<TFile, { mtime: number; preview: Promise<ChatReply> }>();
 
   constructor(private readonly app: App) {}
 
@@ -291,6 +293,7 @@ export class AgentChatPersistenceManager {
       continuedFrom?: readonly string[];
       agent?: string | null;
       chatStates?: SavedChatStates;
+      lastReplyAt?: number;
     }
   ): Promise<{ path: string } | null> {
     if (messages.length === 0) return null;
@@ -335,6 +338,7 @@ export class AgentChatPersistenceManager {
         carriedMessages: options?.carriedMessages,
         continuedFrom: options?.continuedFrom,
         agent: options?.agent,
+        lastReplyAt: options?.lastReplyAt,
       });
       // A chat link finds its note by exact epoch, and a resumed Claude transcript starts at a later time than the note.
       // https://github.com/Brevilabs/obsidian-copilot-private/issues/744
@@ -383,6 +387,25 @@ export class AgentChatPersistenceManager {
       logError("[AgentChatPersistenceManager] Error saving session:", error);
       return null;
     }
+  }
+
+  // A note from another device can have a newer message than the index. Previewing it must not reset the open chat's save baseline.
+  // https://github.com/Brevilabs/obsidian-copilot-private/issues/1060
+  getLastMessage(file: TFile): Promise<ChatReply> {
+    const { mtime } = file.stat;
+    const cached = this.previews.get(file);
+    if (cached?.mtime === mtime) return cached.preview;
+    const preview = this.app.vault.cachedRead(file).then((content) => {
+      const { body } = this.splitFrontmatter(content);
+      return summarizeLastMessage(this.parseChatBody(body).messages, (linkpath) =>
+        this.app.metadataCache.getFirstLinkpathDest(linkpath, "")
+      );
+    });
+    this.previews.set(file, { mtime, preview });
+    void preview.catch(() => {
+      if (this.previews.get(file)?.preview === preview) this.previews.delete(file);
+    });
+    return preview;
   }
 
   async loadFile(file: TFile): Promise<LoadedAgentChat> {
@@ -487,8 +510,8 @@ export class AgentChatPersistenceManager {
     if (!(file instanceof TFile)) {
       throw new Error(`Chat note not found: ${fileId}`);
     }
-    // Chat history reads the flag from Obsidian's cache when it has one, so the Navigator dot reloading right after an
-    // archive would still count the chat until Obsidian re-reads the note.
+    // Chat history reads the flag from Obsidian's cache when it has one, so a chat list reloading right after an
+    // archive would still show the chat until Obsidian re-reads the note.
     // https://github.com/Brevilabs/obsidian-copilot-private/issues/1062
     await this.patchAndAwaitCache(
       file,
@@ -736,6 +759,7 @@ export class AgentChatPersistenceManager {
     carriedMessages?: number;
     continuedFrom?: readonly string[];
     agent?: string | null;
+    lastReplyAt?: number;
   }): FrontmatterUpdates {
     const projectId = coerceProjectId(args.projectId);
     const quoted = (key: string, value: string | null | undefined) =>
@@ -750,6 +774,7 @@ export class AgentChatPersistenceManager {
       ["sessionId", quoted("sessionId", args.sessionId)],
       ["topic", quoted("topic", args.label)],
       ["teammate", quoted("teammate", args.agent)],
+      ["lastReplyAt", args.lastReplyAt ? `lastReplyAt: ${args.lastReplyAt}` : undefined],
       ["model", args.model ? `model: '${JSON.stringify(args.model)}'` : undefined],
       ["usage", args.usage ? `usage: '${JSON.stringify(args.usage)}'` : undefined],
       [

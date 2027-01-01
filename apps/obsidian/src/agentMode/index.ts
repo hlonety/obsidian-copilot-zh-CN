@@ -3,7 +3,17 @@ import type CopilotPlugin from "@/main";
 import { logError } from "@/logger";
 import { MiyoClient } from "@/miyo/MiyoClient";
 import { getMiyoFolderName, isMiyoParseActive, isMiyoSearchActive } from "@/miyo/miyoUtils";
-import { getSettings, subscribeToSettingsChange, type CopilotSettings } from "@/settings/model";
+import {
+  getSettings,
+  subscribeToSettingsChange,
+  updateSetting,
+  useSettingsValue,
+  type CopilotSettings,
+} from "@/settings/model";
+import { openCopilotSettings } from "@/settings/openSettings";
+import { ChatTabsOnboardingModal } from "@/components/modals/ChatTabsOnboardingModal";
+import { useCallback } from "react";
+import { useApp } from "@/context";
 import { deriveSkillsFolder } from "@/settings/copilotFolder";
 import { subscribeToSystemPromptChange } from "@/system-prompts/state";
 import { copilotAppDataDir, getVaultId } from "@/utils/appPaths";
@@ -25,7 +35,7 @@ import {
 import { isConnectorsEnabled } from "@/connectors/connectorsEntitlement";
 import { buildAgentSystemPrompt } from "./backends/shared/agentSystemPrompt";
 import { getBuiltinSkillEnvRestartPolicy } from "./backends/shared/builtinSkillEnv";
-import { backendRegistry, listBackendDescriptors } from "./backends/registry";
+import { backendRegistry, findBackendForModel, listBackendDescriptors } from "./backends/registry";
 import type { BackendId } from "./session/types";
 import type { BackendStartServices } from "./session/descriptor";
 import { AgentChatPersistenceManager } from "./session/AgentChatPersistenceManager";
@@ -57,6 +67,7 @@ import { OpenArtifactsClient } from "@/openArtifacts/OpenArtifactsClient";
 import { createOpenArtifactsTools } from "@/openArtifacts/openArtifactsTools";
 import { getVaultBase } from "@/utils/vaultPath";
 import { buildNativeChatId } from "@/utils/nativeChatId";
+import { createLicensedActionGate } from "@/entitlement/paidActions";
 import { loadAgentSessionPrompt } from "@/agents/agentSessionPrompt";
 import {
   agentBackend,
@@ -89,7 +100,19 @@ import {
   type BuiltinPreferencesUpdate,
 } from "@/settings/builtinSkillPreferences";
 import { buildBuiltinSeedFs } from "./skills/builtin/miyoSearchSeed";
-import { trackTabStripShown } from "@/agentMode/ui/trackTabStripShown";
+import type { CopilotHomeFeatures } from "@/agentMode/ui/home/CopilotHome";
+import { useAgentHomeProfile } from "@/agents/agentMode/ui/AgentProfile";
+import { TeammatePicker } from "@/agents/agentMode/ui/TeammatePicker";
+import { agentTitle } from "@/agents/agentTitle";
+import { useAgentHomeTeammates } from "@/agents/ui/useAgentHomeSelection";
+import { CustomAgentStoreContext } from "@/agents/ui/useCustomAgents";
+import { AgentHomeReleaseUpdate } from "@/components/release-update/AgentHomeReleaseUpdate";
+import { useChatProject } from "@/projects/chatProject";
+import { useNewChatProject } from "@/projects/newChatProject";
+import { ArchivedProjectsModal } from "@/projects/archivedProjectsModal";
+import { ChatProjectButton } from "@/projects/ui/ProjectInfoPopover";
+import { ProjectPicker } from "@/projects/ui/ProjectPicker";
+import { useProjectNamesById } from "@/projects/state";
 import { FEEDBACK_OFFER_EXTENSION } from "@/agentMode/session/feedback/feedbackOffer";
 import { SIGN_IN_OFFER_EXTENSION } from "@/agentMode/session/signInOffer";
 import { runsRelaySkillScript } from "@/builtinSkills/builtinSkills";
@@ -100,6 +123,7 @@ import {
 
 export { startCustomAgentChat } from "@/agents/agentMode/agentChats";
 export { default as CopilotAgentView } from "./ui/CopilotAgentView";
+export type { CopilotHomeFeatures } from "./ui/home/CopilotHome";
 export { closeRetiredNavigatorLeaves } from "./navigator/closeRetiredNavigatorLeaves";
 export { useBackendInstallState, useManagedInstallActionState } from "./ui/useBackendDescriptor";
 export type { AgentSessionManager } from "./session/AgentSessionManager";
@@ -129,9 +153,38 @@ export { frameSink as acpFrameSink, setFrameSinkVaultBasePath } from "./session/
 export { MAX_PROVIDED_TOOL_NAME_LENGTH } from "./session/copilotMcpServer";
 export { getManagedSkills, SkillManager, SkillsSettings } from "./skills";
 export type { Skill } from "./skills";
+function useChatTabsOnboarding(): ReturnType<CopilotHomeFeatures["useChatTabsOnboarding"]> {
+  const app = useApp();
+  const { enableTabManagement, chatTabsOnboardingSeen } = useSettingsValue();
+  const show = useCallback(() => {
+    updateSetting("chatTabsOnboardingSeen", true);
+    new ChatTabsOnboardingModal(app, (ownerWindow) =>
+      openCopilotSettings(app, ownerWindow, "advanced")
+    ).open();
+  }, [app]);
+  return enableTabManagement || chatTabsOnboardingSeen ? null : show;
+}
+
 function isAgentModeEnabled(): boolean {
   return !Platform.isMobile;
 }
+
+export const copilotHomeFeatures: CopilotHomeFeatures = {
+  CustomAgentsProvider: CustomAgentStoreContext.Provider,
+  useTeammates: useAgentHomeTeammates,
+  useProfile: useAgentHomeProfile,
+  TeammatePicker,
+  ProjectPicker,
+  useNewChatProject,
+  ChatProject: ChatProjectButton,
+  openArchivedProjects: (app, onClosed) => new ArchivedProjectsModal(app, onClosed).open(),
+  ReleaseUpdate: AgentHomeReleaseUpdate,
+  useProject: useChatProject,
+  useProjectNames: useProjectNamesById,
+  useTabManagement: () => useSettingsValue().enableTabManagement,
+  useChatTabsOnboarding,
+  teammateTitle: agentTitle,
+};
 
 export function applyCopilotDefaultModel(configuredModelId: string): BackendId[] {
   return seedCopilotDefaultModel(listBackendDescriptors(), configuredModelId);
@@ -263,6 +316,7 @@ export function createAgentSessionManager(
     store: () => customAgents,
     vaultBase: () => getVaultBase(app),
     listedChat: (chat) => managerRef?.getSessions().find((session) => session === chat) ?? null,
+    backendForModel: (id) => findBackendForModel(getSettings(), id),
     unavailableReason: (agent) => {
       const problem = agentSetupProblem(getSettings(), agent.model);
       return problem && agentSetupReason(agent.name, problem);
@@ -412,6 +466,8 @@ export function createAgentSessionManager(
   const askUserQuestionPrompter = createDefaultAskUserQuestionPrompter(
     (id) => managerRef?.getSessionByBackendId(id) ?? null
   );
+  const teammateAccess = createLicensedActionGate(app, "teammate_chat");
+  plugin.register(teammateAccess.dispose);
   const manager = new AgentSessionManager(app, {
     // A request from an asked agent's chat, which no list shows, goes to the chat that asked it.
     // https://github.com/Brevilabs/obsidian-copilot-private/issues/946
@@ -441,6 +497,7 @@ export function createAgentSessionManager(
         : []),
     ],
     copilotMcpServer,
+    teammateAccess,
     resolveAgent: async (slug) => {
       const vaultBase = getVaultBase(app);
       return vaultBase ? loadAgentSessionPrompt(customAgents, slug, vaultBase) : null;
@@ -453,7 +510,6 @@ export function createAgentSessionManager(
       connectorTools.subscribeToToolSetChange(() => copilotMcpServer.notifyToolsChanged())
     );
   }
-  trackTabStripShown(plugin, manager);
   // `noteSpawnConfigChanged` holds the restart behind Reload while a session is open: a skill
   // file an agent just wrote must not close the conversation that asked for it. https://github.com/Brevilabs/obsidian-copilot-private/issues/475
   skillManager.subscribeToSkillSetChange((backendId) => {

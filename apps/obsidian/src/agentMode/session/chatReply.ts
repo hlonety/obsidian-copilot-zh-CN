@@ -1,7 +1,8 @@
 import { USER_SENDER } from "@/constants";
 import type { AgentSession } from "./AgentSession";
 import type { AgentMessageStore } from "./AgentMessageStore";
-import type { AgentChatMessage, ChatReply } from "./types";
+import { primaryEditTargetPath } from "./editTargets";
+import type { AgentChatMessage, ChatReply, ToolCallSnapshot } from "./types";
 
 export type TurnEndSession = Pick<
   AgentSession,
@@ -45,36 +46,69 @@ const MARKDOWN_SYNTAX: ReadonlyArray<readonly [RegExp, string]> = [
   [/(^|[^\w*])([*_])(\S(?:.*?\S)?)\2(?![\w*])/gm, "$1$3"],
 ];
 
+const EMPTY_PREVIEW: ChatReply = Object.freeze({ kind: "reply", text: "", images: NO_IMAGES });
+
+function preview(text: string, body: string, resolveImage: ResolveReplyImage): ChatReply {
+  const images = replyImages(body, resolveImage);
+  return {
+    kind: "reply",
+    text: cut(plainText(text.replace(EMBED, ""))),
+    images: images.length > 0 ? images : NO_IMAGES,
+  };
+}
+
+// An empty response while thinking or after Stop must not hide the user's latest question.
+// https://github.com/Brevilabs/obsidian-copilot-private/issues/1060
+export function summarizeLastMessage(
+  messages: readonly AgentChatMessage[],
+  resolveImage: ResolveReplyImage
+): ChatReply {
+  const last = messages.findLast(
+    (message) =>
+      message.isVisible !== false && (message.sender === USER_SENDER || message.message.trim())
+  );
+  return last ? preview(last.message, last.message, resolveImage) : EMPTY_PREVIEW;
+}
+
 export function summarizeTurnEnd(
   session: TurnEndSession,
-  resolveImage: ResolveReplyImage
+  resolveImage: ResolveReplyImage,
+  vaultBase: string | null
 ): ChatReply {
   switch (session.getStatus()) {
     case "awaiting_permission":
-      return { kind: "waiting", text: cut(waitingRequest(session)), images: NO_IMAGES };
+      return { kind: "waiting", text: cut(waitingRequest(session, vaultBase)), images: NO_IMAGES };
     case "error":
       return { kind: "failed", text: cut(session.getLastTurnError() ?? ""), images: NO_IMAGES };
     default: {
       const reply = session.store
         .getDisplayMessages()
         .findLast((message) => message.sender !== USER_SENDER);
-      if (!reply) return { kind: "reply", text: "", images: NO_IMAGES };
-      const images = replyImages(reply.message, resolveImage);
-      return {
-        kind: "reply",
-        text: cut(plainText(closingText(reply).replace(EMBED, ""))),
-        images: images.length > 0 ? images : NO_IMAGES,
-      };
+      return reply ? preview(closingText(reply), reply.message, resolveImage) : EMPTY_PREVIEW;
     }
   }
 }
 
-function waitingRequest(session: TurnEndSession): string {
+function waitingRequest(session: TurnEndSession, vaultBase: string | null): string {
   const permission = session.getPendingToolPermissions()[0];
-  if (permission) return permission.toolCall.title;
+  if (permission) return titleWithVaultPath(permission.toolCall, vaultBase);
   const question = session.getPendingAskUserQuestions()[0]?.questions[0];
   if (question) return question.question;
   return session.hasPendingPlanPermission() ? (session.getCurrentPlan()?.title ?? "") : "";
+}
+
+// Agents name the file they ask to change by its full path on disk, which the home's cards show to the user; a file in
+// the vault reads by its vault path instead. https://github.com/Brevilabs/obsidian-copilot-private/issues/1134
+function titleWithVaultPath(
+  { title, locations, rawInput }: ToolCallSnapshot,
+  vaultBase: string | null
+): string {
+  const target = { locations, input: rawInput };
+  const reported = primaryEditTargetPath(target, null);
+  const inVault = primaryEditTargetPath(target, vaultBase);
+  return reported && inVault && reported !== inVault
+    ? title.replace(/\\/g, "/").replace(reported, inVault)
+    : title;
 }
 
 function closingText(reply: AgentChatMessage): string {

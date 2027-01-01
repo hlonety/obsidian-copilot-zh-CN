@@ -69,7 +69,7 @@ import {
   applyLicenseSettings,
   isUsingLicensedModels,
   checkIsPaidUser,
-  ensureEntitlement,
+  requestLicenseCheck,
   hasVerifiedFeature,
   isEntitlementExpired,
   isEntitlementVerificationPending,
@@ -165,7 +165,7 @@ describe("plusUtils", () => {
   describe("navigateToPlusPage()", () => {
     afterEach(() => jest.restoreAllMocks());
 
-    it.each(["settings", "navigator_dialog", "chat_mode_select", "expired_modal"] as const)(
+    it.each(["settings", "custom_agent_dialog", "chat_mode_select", "expired_modal"] as const)(
       "opens pricing with the %s placement and shared source — https://github.com/Brevilabs/obsidian-copilot-private/issues/640",
       (medium) => {
         const open = jest.spyOn(window, "open").mockImplementation(() => null);
@@ -494,25 +494,41 @@ describe("plusUtils", () => {
 
   describe("hasVerifiedFeature()", () => {
     it("is true for a feature carried by the token verified this session for the stored license key", async () => {
-      await verifySessionFeatures(["navigator"]);
+      await verifySessionFeatures(["connectors"]);
       mockGetSettings.mockReturnValue(tokenBackedSettings());
 
-      expect(hasVerifiedFeature("navigator")).toBe(true);
+      expect(hasVerifiedFeature("connectors")).toBe(true);
       expect(hasVerifiedFeature("multi_agent")).toBe(false);
     });
 
-    it("is false once the signed exp has passed", async () => {
-      await verifySessionFeatures(["navigator"], PAST_EXP_SECONDS);
+    it("keeps granting the features it knows when the token also carries names this version does not, such as navigator and future_feature, for https://github.com/Brevilabs/obsidian-copilot-private/issues/1133", async () => {
+      await verifySessionFeatures([
+        "multi_agent",
+        "navigator",
+        "future_feature",
+        "connectors",
+        "custom_agents",
+        "miyo_note_search",
+      ]);
       mockGetSettings.mockReturnValue(tokenBackedSettings());
 
-      expect(hasVerifiedFeature("navigator")).toBe(false);
+      expect(hasVerifiedFeature("connectors")).toBe(true);
+      expect(hasVerifiedFeature("custom_agents")).toBe(true);
+      expect(hasVerifiedFeature("self_host")).toBe(false);
+    });
+
+    it("is false once the signed exp has passed", async () => {
+      await verifySessionFeatures(["connectors"], PAST_EXP_SECONDS);
+      mockGetSettings.mockReturnValue(tokenBackedSettings());
+
+      expect(hasVerifiedFeature("connectors")).toBe(false);
     });
 
     it("is false once a different license key is stored", async () => {
-      await verifySessionFeatures(["navigator"]);
+      await verifySessionFeatures(["connectors"]);
       mockGetSettings.mockReturnValue(tokenBackedSettings({ plusLicenseKey: "another-key" }));
 
-      expect(hasVerifiedFeature("navigator")).toBe(false);
+      expect(hasVerifiedFeature("connectors")).toBe(false);
     });
   });
 
@@ -524,7 +540,7 @@ describe("plusUtils", () => {
     });
 
     it("is false once the stored token is verified, and when no token is stored", async () => {
-      await verifySessionFeatures(["navigator"]);
+      await verifySessionFeatures(["connectors"]);
       mockGetSettings.mockReturnValue(tokenBackedSettings());
       expect(isEntitlementVerificationPending()).toBe(false);
 
@@ -545,52 +561,18 @@ describe("plusUtils", () => {
     });
   });
 
-  describe("ensureEntitlement()", () => {
-    beforeEach(() => mockValidateLicenseKey.mockResolvedValue({ isValid: undefined }));
-
-    it("resolves true for a granted feature without waiting for the license check it reports with the feature as trigger for https://github.com/Brevilabs/obsidian-copilot-private/issues/834", async () => {
-      mockValidateLicenseKey.mockReturnValue(new Promise(() => {}));
-      const app = {} as never;
-
-      await expect(ensureEntitlement(app, "navigator", () => true)).resolves.toBe(true);
-      expect(mockValidateLicenseKey).toHaveBeenCalledWith(app, { trigger: "navigator" });
-    });
-
-    it("waits for the license check and re-reads the grant when the feature was not granted for https://github.com/Brevilabs/obsidian-copilot-private/issues/834", async () => {
-      let granted = false;
-      mockValidateLicenseKey.mockImplementation(async () => {
-        granted = true;
-        return { isValid: true };
-      });
-
-      await expect(ensureEntitlement(undefined, "multi_agent", () => granted)).resolves.toBe(true);
-    });
-
-    it("resolves false when the check leaves the feature ungranted", async () => {
-      await expect(ensureEntitlement(undefined, "multi_agent", () => false)).resolves.toBe(false);
-      expect(mockValidateLicenseKey).toHaveBeenCalledTimes(1);
-    });
-
-    it("resolves without throwing when the license check cannot reach the server, keeping a granted feature for https://github.com/Brevilabs/obsidian-copilot-private/issues/834", async () => {
-      mockValidateLicenseKey.mockRejectedValue(new Error("offline"));
-
-      await expect(ensureEntitlement(undefined, "navigator", () => true)).resolves.toBe(true);
-      await expect(ensureEntitlement(undefined, "navigator", () => false)).resolves.toBe(false);
-    });
-  });
-
   describe("subscribeToEntitlementChange()", () => {
     it("notifies when a token is verified and when settings change, until unsubscribed, for https://github.com/Brevilabs/obsidian-copilot-private/issues/819", async () => {
       const listener = jest.fn();
       const unsubscribe = subscribeToEntitlementChange(listener);
 
-      await verifySessionFeatures(["navigator"]);
+      await verifySessionFeatures(["connectors"]);
       expect(listener).toHaveBeenCalledTimes(1);
       emitSettings(tokenBackedSettings({ plusLicenseKey: "another-key" }));
       expect(listener).toHaveBeenCalledTimes(2);
 
       unsubscribe();
-      await verifySessionFeatures(["navigator"]);
+      await verifySessionFeatures(["connectors"]);
       emitSettings(tokenBackedSettings());
       expect(listener).toHaveBeenCalledTimes(2);
     });
@@ -705,7 +687,8 @@ describe("plusUtils", () => {
         };
       });
 
-      expect(await applyEntitlement("token")).toBe(true);
+      expect(await applyEntitlement("token")).toBe(false);
+      expect(mockSetSettings).not.toHaveBeenCalled();
       mockGetSettings.mockReturnValue(
         tokenBackedSettings({ plusLicenseKey: "a-different-key", enableSelfHostMode: true })
       );
@@ -797,6 +780,17 @@ describe("plusUtils", () => {
 
       expect(isSelfHostModeValid()).toBe(false);
       expect(hasVerifiedFeature("multi_agent")).toBe(false);
+    });
+  });
+
+  describe("requestLicenseCheck()", () => {
+    it("keeps an offline result distinct from a verified grant (https://github.com/Brevilabs/obsidian-copilot-private/issues/834)", async () => {
+      await verifySessionFeatures(["custom_agents"]);
+      mockValidateLicenseKey.mockRejectedValue(new Error("offline"));
+      expect(await requestLicenseCheck(undefined, { trigger: "teammate_chat" })).toEqual({
+        isValid: undefined,
+      });
+      expect(hasVerifiedFeature("custom_agents")).toBe(true);
     });
   });
 

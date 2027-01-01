@@ -2,7 +2,7 @@ import { CONNECTOR_CATALOG } from "@/connectors/catalog";
 import { ConnectionManager, type ConnectorAuthPort } from "@/connectors/connectionManager";
 import {
   ensureConnectorsEntitlement,
-  useIsConnectorsEnabled,
+  useIsConnectorsEnabledWithRecheck,
 } from "@/connectors/connectorsEntitlement";
 import type { ConnectorLoginTarget, LoginOutcome } from "@/connectors/oauth/connectorAuth";
 import { ConnectorChatCard, type ConnectorChatCardProps } from "@/connectors/ui/ConnectorChatCard";
@@ -15,12 +15,12 @@ import React from "react";
 
 jest.mock("@/connectors/connectorsEntitlement", () => ({
   ensureConnectorsEntitlement: jest.fn(),
-  useIsConnectorsEnabled: jest.fn(),
+  useIsConnectorsEnabledWithRecheck: jest.fn(),
 }));
 jest.mock("@/plusUtils", () => ({ navigateToPlusPage: jest.fn() }));
 
 const ISSUE = "https://github.com/Brevilabs/obsidian-copilot-private/issues/860";
-const mockedEnabled = jest.mocked(useIsConnectorsEnabled);
+const mockedEnabled = jest.mocked(useIsConnectorsEnabledWithRecheck);
 const mockedEnsure = jest.mocked(ensureConnectorsEntitlement);
 
 function fakeServices(loggedIn: string[] = []) {
@@ -46,7 +46,11 @@ function fakeServices(loggedIn: string[] = []) {
     }),
     disconnect: jest.fn(async () => {}),
   } satisfies ConnectorAuthPort;
-  const manager = new ConnectionManager({ auth, catalog: CONNECTOR_CATALOG });
+  const manager = new ConnectionManager({
+    authorizeActivation: async () => true,
+    auth,
+    catalog: CONNECTOR_CATALOG,
+  });
   const finish = (serviceName: string, outcome: LoginOutcome) =>
     act(() => finishes.get(serviceName)?.(outcome));
   return { manager, auth, finish };
@@ -194,13 +198,13 @@ describe("ConnectorChatCard", () => {
       expect((button("Connect") as HTMLButtonElement).disabled).toBe(true);
     });
 
-    it(`${ISSUE} offers plans instead of a login to a user without the Supporter preview`, () => {
+    it(`${ISSUE} offers plans instead of a login to a user without Plus`, () => {
       mockedEnabled.mockReturnValue(false);
       const { manager } = fakeServices();
       renderCard({ manager });
 
       expect(screen.getByText("Connect Notion with Connectors")).toBeTruthy();
-      expect(screen.getByText("Connectors is a preview for Supporters.")).toBeTruthy();
+      expect(screen.getByText("Connectors is only available for Plus users.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
       fireEvent.click(button("See plans"));
 

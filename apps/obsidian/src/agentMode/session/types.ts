@@ -55,6 +55,7 @@ export { EFFORT_LEVELS_ASCENDING } from "@/lib/model-effort";
 
 export interface ModelEntry {
   baseModelId: string;
+  resolvedModelId?: string;
   name: string;
   description?: string;
   provider: string | null;
@@ -127,6 +128,7 @@ export interface BackendState {
 
 export interface BackendModelInfo {
   modelId: string;
+  resolvedModelId?: string;
   name: string;
   description?: string;
 }
@@ -345,6 +347,8 @@ export interface SessionEvent {
 }
 
 export type PermissionOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always";
+
+export const EVERY_CHAT_SCOPE = "__every__" as const;
 
 export const PERMISSION_OPTION_KINDS: readonly PermissionOptionKind[] = [
   "allow_once",

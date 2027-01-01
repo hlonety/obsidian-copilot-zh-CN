@@ -1,5 +1,5 @@
 import { BREVILABS_API_BASE_URL, BREVILABS_MODELS_BASE_URL } from "@/constants";
-import type { EntitlementFeature } from "@/entitlement";
+import type { EntitlementFeature, PaidAction } from "@/entitlement/types";
 import { MissingPlusLicenseError } from "@/error";
 import { logInfo } from "@/logger";
 import { applyEntitlement, markPaidPendingEntitlement, turnOffPaid } from "@/plusUtils";
@@ -46,19 +46,8 @@ function parseBrevilabsResponse<T>(
   return { data: data as T, status: response.status };
 }
 
-export interface RerankResponse {
-  response: {
-    object: string;
-    data: Array<{
-      relevance_score: number;
-      index: number;
-    }>;
-    model: string;
-    usage: {
-      total_tokens: number;
-    };
-  };
-  elapsed_time_ms: number;
+interface BrocaResponse {
+  response: { answers: Record<string, { noul: number }> };
 }
 
 export interface ToolCall {
@@ -132,6 +121,7 @@ export type LicenseCheckTrigger =
   | "tool_call"
   | "quick_chat_edit"
   | "model_gate"
+  | PaidAction
   | EntitlementFeature;
 
 export interface LicenseCheckContext {
@@ -206,7 +196,9 @@ export class BrevilabsClient {
     app: App | undefined,
     context: LicenseCheckContext
   ): Promise<{ isValid: boolean | undefined; plan?: string }> {
-    const requestedLicenseKey = getSettings().plusLicenseKey;
+    const { plusLicenseKey: requestedLicenseKey, userId } = getSettings();
+    const isCurrent = () =>
+      getSettings().plusLicenseKey === requestedLicenseKey && getSettings().userId === userId;
 
     // The server answers an empty key with the same 403 as a wrong one, so a keyless check would revoke a user who has not entered a key yet.
     // https://github.com/Brevilabs/obsidian-copilot-private/issues/307
@@ -241,7 +233,7 @@ export class BrevilabsClient {
       true
     );
 
-    if (getSettings().plusLicenseKey !== requestedLicenseKey) {
+    if (!isCurrent()) {
       return { isValid: undefined };
     }
 
@@ -256,6 +248,7 @@ export class BrevilabsClient {
     }
     if (data?.entitlement) {
       const verified = await applyEntitlement(data.entitlement);
+      if (!isCurrent()) return { isValid: undefined };
       if (!verified) {
         markPaidPendingEntitlement();
       }
@@ -265,19 +258,19 @@ export class BrevilabsClient {
     return { isValid: true, plan: data?.plan };
   }
 
-  async rerank(query: string, documents: string[]): Promise<RerankResponse> {
-    const { data, error } = await this.makeRequest<RerankResponse>("/rerank", {
-      query,
-      documents,
-    });
+  async broca(
+    state: Record<string, unknown>,
+    questions: Record<string, unknown>
+  ): Promise<BrocaResponse["response"]["answers"]> {
+    const { data, error } = await this.makeRequest<BrocaResponse>("/broca", { state, questions });
     if (error) {
       throw error;
     }
     if (!data) {
-      throw new Error("No data returned from rerank");
+      throw new Error("No data returned from broca");
     }
 
-    return data;
+    return data.response.answers;
   }
 
   async getUsage(): Promise<UsageResponse | null> {

@@ -85,6 +85,7 @@ function makeApp() {
         file.contents = content;
       }),
       read: jest.fn(async (file: FakeFile) => file.contents ?? ""),
+      cachedRead: jest.fn(async (file: FakeFile) => file.contents ?? ""),
       delete: jest.fn(async (file: FakeFile) => {
         files.delete(file.path);
       }),
@@ -137,6 +138,7 @@ function makeApp() {
 
 const CONTEXT_ISSUE = "https://github.com/Brevilabs/obsidian-copilot-private/issues/920";
 const QUOTED_MARKERS_ISSUE = "https://github.com/Brevilabs/obsidian-copilot-private/issues/927";
+const REPLY_TIME_ISSUE = "https://github.com/Brevilabs/obsidian-copilot-private/issues/1135";
 
 function addNote(app: ReturnType<typeof makeApp>, path: string): TFile {
   const basename = path.split("/").pop()!.replace(/\.md$/, "");
@@ -165,6 +167,26 @@ describe("AgentChatPersistenceManager", () => {
   });
 
   describe("saveSession()", () => {
+    it(`writes the chat's last reply time into the note's frontmatter and keeps it through a later save that carries none, as an older Copilot's save does (${REPLY_TIME_ISSUE})`, async () => {
+      const saved = await manager.saveSession(
+        [makeMessage(USER_SENDER, "hi"), makeMessage(AI_SENDER, "hello")],
+        "claude",
+        { lastReplyAt: 1_760_000_000_000 }
+      );
+
+      await manager.saveSession(
+        [
+          makeMessage(USER_SENDER, "hi"),
+          makeMessage(AI_SENDER, "hello"),
+          makeMessage(USER_SENDER, "again"),
+        ],
+        "claude",
+        { existingPath: saved!.path }
+      );
+
+      expect(app.files.get(saved!.path)!.contents).toContain("lastReplyAt: 1760000000000\n");
+    });
+
     it("preserves organizer links after native rehydration, reopening and later deletion (https://github.com/Brevilabs/obsidian-copilot-private/issues/533)", async () => {
       const message = {
         ...makeMessage(USER_SENDER, "image"),
@@ -728,7 +750,7 @@ describe("AgentChatPersistenceManager", () => {
       expect(app.files.get(saved!.path)!.contents).toBe(before);
     });
 
-    it("waits for Obsidian to re-read a note whose cache still holds the old archive state, so the Navigator dot stops counting the chat https://github.com/Brevilabs/obsidian-copilot-private/issues/1062", async () => {
+    it("waits for Obsidian to re-read a note whose cache still holds the old archive state, so a chat list reloading after the archive no longer shows the chat https://github.com/Brevilabs/obsidian-copilot-private/issues/1062", async () => {
       const saved = await manager.saveSession([makeMessage(USER_SENDER, "hi")], "claude");
       const file = app.files.get(saved!.path)!;
       let cachedArchivedAt: number | undefined = undefined;
@@ -799,6 +821,40 @@ describe("AgentChatPersistenceManager", () => {
       const after = await manager.loadFile(file as unknown as TFile);
 
       expect(after).toEqual({ ...before, backendId: "codex", model: codex });
+    });
+  });
+
+  describe("getLastMessage()", () => {
+    it("retries a temporary read failure when the same chat is shown again (https://github.com/Brevilabs/obsidian-copilot-private/issues/1060)", async () => {
+      const file = Object.assign(new TFile(), {
+        path: "chats/retry.md",
+        stat: { mtime: 1000, size: 100, ctime: 1000 },
+        contents: "**user**: Retry me",
+      });
+      const failure = new Error("Unavailable");
+      app.vault.cachedRead.mockRejectedValueOnce(failure);
+      await expect(manager.getLastMessage(file)).rejects.toBe(failure);
+      expect((await manager.getLastMessage(file)).text).toBe("Retry me");
+    });
+
+    it("reads the last visible message from a legacy note once per revision, skipping metadata and an empty response (https://github.com/Brevilabs/obsidian-copilot-private/issues/1060)", async () => {
+      const file = Object.assign(new TFile(), {
+        path: "chats/legacy.md",
+        stat: { mtime: 1000, size: 100, ctime: 1000 },
+        contents:
+          '---\nbackendId: claude\n---\n**ai**: Old reply\n\n**user**: New **question**\n<!-- copilot-message {"tools":["Read"]} -->\n[Timestamp: Unknown time]\n\n**ai**: \n[Timestamp: Unknown time]',
+      });
+      const previews = await Promise.all([
+        manager.getLastMessage(file),
+        manager.getLastMessage(file),
+      ]);
+      expect(previews.map((preview) => preview.text)).toEqual(["New question", "New question"]);
+      expect(app.vault.cachedRead).toHaveBeenCalledTimes(1);
+      file.stat.mtime++;
+      file.contents += "\n\n**ai**: Partial reply";
+      expect((await manager.getLastMessage(file)).text).toBe("Partial reply");
+      expect(app.vault.cachedRead).toHaveBeenCalledTimes(2);
+      expect(app.vault.read).not.toHaveBeenCalled();
     });
   });
 

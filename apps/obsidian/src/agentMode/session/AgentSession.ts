@@ -256,6 +256,7 @@ export class AgentSession implements ChatStateHost, ChatView {
   readonly cwd: string | null;
   private readonly getProjectContextBlockFn: (() => string) | null;
   private firstPromptSent = false;
+  private promptFallbackTitle?: string;
   private lastSentWebTabBlock: string | null = null;
   private readonly getDescriptor: (() => BackendDescriptor | undefined) | null;
   private readonly getDisplayName: ((backendId: BackendId) => string) | null;
@@ -733,7 +734,7 @@ export class AgentSession implements ChatStateHost, ChatView {
     displayText: string,
     context?: MessageContext,
     promptContent?: PromptContent[]
-  ): { userMessageId: string; turn: Promise<StopReason> } {
+  ): { userMessageId: string; turn: Promise<StopReason>; sendsCompact?: boolean } {
     // Agents only compact when /compact is the whole prompt, so nothing rides along with it.
     // https://github.com/Brevilabs/obsidian-copilot-private/issues/634
     const sendsCompact = isCompactCommand(displayText);
@@ -772,7 +773,7 @@ export class AgentSession implements ChatStateHost, ChatView {
     context: MessageContext | undefined,
     promptContent: PromptContent[] | undefined,
     sendsCompact: boolean
-  ): { userMessageId: string; turn: Promise<StopReason> } {
+  ): { userMessageId: string; turn: Promise<StopReason>; sendsCompact?: boolean } {
     const promptId = uuidv4();
     let settle!: (outcome: StopReason | Promise<StopReason>) => void;
     const turn = new Promise<StopReason>((resolve) => (settle = resolve));
@@ -781,7 +782,7 @@ export class AgentSession implements ChatStateHost, ChatView {
       send: () =>
         this.startPrompt(promptId, displayText, context, promptContent, sendsCompact).turn,
     });
-    return { userMessageId: promptId, turn };
+    return { userMessageId: promptId, turn, sendsCompact };
   }
 
   private dropHeldPrompts(): void {
@@ -794,7 +795,7 @@ export class AgentSession implements ChatStateHost, ChatView {
     context: MessageContext | undefined,
     promptContent: PromptContent[] | undefined,
     sendsCompact: boolean
-  ): { userMessageId: string; turn: Promise<StopReason> } {
+  ): { userMessageId: string; turn: Promise<StopReason>; sendsCompact?: boolean } {
     const userMessageId = this.store.addMessage(
       buildUserMessage(promptId, displayText, context, promptContent)
     );
@@ -814,7 +815,7 @@ export class AgentSession implements ChatStateHost, ChatView {
       sendsCompact,
       send
     );
-    return { userMessageId, turn };
+    return { userMessageId, turn, sendsCompact };
   }
 
   acceptsMidTurnPrompts(): boolean {
@@ -978,6 +979,11 @@ export class AgentSession implements ChatStateHost, ChatView {
         leadingContextBlock,
         projectContextUpdatesBlock
       );
+
+      // A delayed fallback still belongs to the first text prompt, even during a later reply. https://github.com/Brevilabs/obsidian-copilot-private/issues/714
+      if (!sendsCompact) {
+        this.promptFallbackTitle ??= this.getDescriptor?.()?.promptFallbackTitle?.(promptBlocks);
+      }
 
       // The agent answers without the oldest saved messages, so the user learns why it may not know them.
       // https://github.com/Brevilabs/obsidian-copilot-private/issues/908
@@ -1344,10 +1350,13 @@ export class AgentSession implements ChatStateHost, ChatView {
 
     if (update.sessionUpdate === "session_info_update") {
       // An update that omits `title` (opencode's compaction and retry markers) leaves the title alone; only an explicit null clears it. https://github.com/Brevilabs/obsidian-copilot-private/issues/632
-      // Codex sends the raw first prompt, Copilot's context included, as a stand-in title during a turn and while a chat reopens; agent titles come once the turn ends, while the reply may still be settling. https://github.com/Brevilabs/obsidian-copilot-private/issues/30
-      if (update.title !== undefined && !this.historyReplay.isOpen() && !this.turns.isTurnOpen()) {
-        this.applyAgentLabel(update.title);
-      }
+      if (update.title === undefined || this.historyReplay.isOpen()) return;
+      // Codex can finish naming a chat before it finishes replying. Only its prompt echo is a stand-in. https://github.com/Brevilabs/obsidian-copilot-private/issues/714
+      const ignoreTitle =
+        this.promptFallbackTitle !== undefined
+          ? update.title === this.promptFallbackTitle
+          : this.turns.isTurnOpen();
+      if (!ignoreTitle) this.applyAgentLabel(update.title);
       return;
     }
     if (update.sessionUpdate === "state_changed") {

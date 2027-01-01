@@ -1,11 +1,10 @@
 import {
-  getCustomAgentsGate,
+  ensureCustomAgentsEntitlement,
   useCustomAgentsGate,
   type CustomAgentsGate,
 } from "@/agents/customAgentsGate";
 import type { CustomAgent } from "@/agents/CustomAgentStore";
 import { AGENTS_MENTION_CATEGORY } from "@/agents/ui/agentMentionOptions";
-import type { NewAgentButtonProps } from "@/agents/ui/AgentRoster";
 import {
   CustomAgentsUpsellModal,
   type CustomAgentsUpsellMedium,
@@ -14,25 +13,17 @@ import { LockedAgentsUpsellModal } from "@/agents/ui/LockedAgentsUpsell";
 import { CustomAgentStoreContext, useCustomAgents } from "@/agents/ui/useCustomAgents";
 import type { CategoryOption } from "@/components/chat-components/hooks/useAtMentionCategories";
 import { useApp } from "@/context";
-import { ensureEntitlement } from "@/plusUtils";
 import type { App } from "obsidian";
 import { useContext, useMemo } from "react";
 
 let runningCheck: Promise<void> | null = null;
 
-async function checkLicense(app: App, afterCheck: (unlocked: boolean) => void): Promise<void> {
-  const unlocked = await ensureEntitlement(
-    app,
-    "custom_agents",
-    () => getCustomAgentsGate() === "full"
-  );
-  afterCheck(unlocked);
-}
-
 function checkLicenseOnce(app: App, afterCheck: (unlocked: boolean) => void): Promise<void> {
-  runningCheck ??= checkLicense(app, afterCheck).finally(() => {
-    runningCheck = null;
-  });
+  runningCheck ??= ensureCustomAgentsEntitlement(app)
+    .then(afterCheck)
+    .finally(() => {
+      runningCheck = null;
+    });
   return runningCheck;
 }
 
@@ -57,21 +48,20 @@ export function openLockedAgentProfile(app: App, openProfile: () => void): Promi
   return checkLicenseOnce(app, openProfile);
 }
 
-export interface NewAgentButtonOptions {
-  emphasized: boolean;
-  onCreate: () => void;
+export interface NewAgentAction {
+  locked?: boolean;
+  onClick: () => void;
 }
 
 export function useNewAgentAction(
   gate: CustomAgentsGate,
-  { emphasized, onCreate }: NewAgentButtonOptions
-): NewAgentButtonProps | undefined {
+  onCreate: () => void
+): NewAgentAction | undefined {
   const app = useApp();
   const agents = useCustomAgents(useContext(CustomAgentStoreContext));
-  if (gate === "full") return { emphasized, onClick: onCreate };
+  if (gate === "full") return { onClick: onCreate };
   if (gate === "locked") {
     return {
-      emphasized,
       locked: true,
       onClick: () => void openLockedCustomAgents(app, "custom_agent_dialog", agents, onCreate),
     };
@@ -87,7 +77,7 @@ export interface LockedAgentMention {
 
 const LOCKED_AGENTS_MENTION_CATEGORY: CategoryOption = {
   ...AGENTS_MENTION_CATEGORY,
-  lockedNote: "Supporter preview",
+  lockedNote: "Plus only",
 };
 
 export function useLockedAgentMention(enabled: boolean): LockedAgentMention | null {

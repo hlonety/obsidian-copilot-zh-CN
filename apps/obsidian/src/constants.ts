@@ -30,6 +30,7 @@ export const DESKTOP_VIEW_TYPES = [
 ] as const;
 
 export const COPILOT_AGENT_ICON_ID = "copilot-agent";
+export const RELEVANT_NOTES_ICON_ID = "waypoints";
 
 export const COPILOT_AGENT_ICON_TRANSFORM = "translate(0 8.2) scale(0.6579) translate(-4 -4)";
 export const COPILOT_AGENT_ICON_PATH =
@@ -360,7 +361,7 @@ export const COMMAND_IDS = {
   NEW_AGENT_CHAT: "new-agent-chat",
   OPEN_COPILOT_CHAT_WINDOW: "chat-open-window",
   OPEN_AGENT_CHAT_WINDOW: "agent-chat-open-window",
-  OPEN_AGENT_SESSIONS_SIDEBAR: "agent-sessions-sidebar-open",
+  FIND_IN_CHAT: "find-in-chat",
   OPEN_RELEVANT_NOTES_VIEW: "open-relevant-notes-view",
   TOGGLE_COPILOT_CHAT_WINDOW: "chat-toggle-window",
   TOGGLE_AGENT_CHAT_WINDOW: "agent-chat-toggle-window",
@@ -390,7 +391,7 @@ export const COMMAND_NAMES: Record<CommandId, string> = {
   [COMMAND_IDS.NEW_AGENT_CHAT]: "New Copilot Chat",
   [COMMAND_IDS.OPEN_COPILOT_CHAT_WINDOW]: "Open Copilot Quick Chat window",
   [COMMAND_IDS.OPEN_AGENT_CHAT_WINDOW]: "Open Copilot Chat window",
-  [COMMAND_IDS.OPEN_AGENT_SESSIONS_SIDEBAR]: "Open Copilot Navigator",
+  [COMMAND_IDS.FIND_IN_CHAT]: "Find in chat",
   [COMMAND_IDS.OPEN_RELEVANT_NOTES_VIEW]: "Open Relevant Notes",
   [COMMAND_IDS.TOGGLE_COPILOT_CHAT_WINDOW]: "Toggle Copilot Quick Chat window",
   [COMMAND_IDS.TOGGLE_AGENT_CHAT_WINDOW]: "Toggle Copilot Chat window",
@@ -414,8 +415,8 @@ export const COMMAND_ICONS: Partial<Record<CommandId, string>> = {
   [COMMAND_IDS.NEW_AGENT_CHAT]: COPILOT_AGENT_ICON_ID,
   [COMMAND_IDS.OPEN_COPILOT_CHAT_WINDOW]: "message-square",
   [COMMAND_IDS.OPEN_AGENT_CHAT_WINDOW]: COPILOT_AGENT_ICON_ID,
-  [COMMAND_IDS.OPEN_AGENT_SESSIONS_SIDEBAR]: "panel-left",
-  [COMMAND_IDS.OPEN_RELEVANT_NOTES_VIEW]: "files",
+  [COMMAND_IDS.OPEN_RELEVANT_NOTES_VIEW]: RELEVANT_NOTES_ICON_ID,
+  [COMMAND_IDS.FIND_IN_CHAT]: "search",
   [COMMAND_IDS.TOGGLE_COPILOT_CHAT_WINDOW]: "message-square",
   [COMMAND_IDS.TOGGLE_AGENT_CHAT_WINDOW]: COPILOT_AGENT_ICON_ID,
   [COMMAND_IDS.LOAD_COPILOT_CHAT_CONVERSATION]: "history",
@@ -481,6 +482,8 @@ export const DEFAULT_SETTINGS: CopilotSettings = {
   autosaveChat: true,
   autoAttachActiveNote: true,
   noteSelectionToolbar: true,
+  enableTabManagement: false,
+  chatTabsOnboardingSeen: false,
   defaultOpenArea: DEFAULT_OPEN_AREA.VIEW,
   defaultSendShortcut: SEND_SHORTCUT.ENTER,
   customPromptsFolder: DEFAULT_CUSTOM_PROMPTS_FOLDER,
@@ -567,7 +570,7 @@ export const DEFAULT_SETTINGS: CopilotSettings = {
 
 export const EVENT_NAMES = {
   CHAT_IS_VISIBLE: "chat-is-visible",
-  OPEN_NAVIGATOR: "open-navigator",
+  FIND_IN_CHAT: "find-in-chat",
   ACTIVE_LEAF_CHANGE: "active-leaf-change",
   ABORT_STREAM: "abort-stream",
   INSERT_TEXT_TO_CHAT: "insert-text-to-chat",

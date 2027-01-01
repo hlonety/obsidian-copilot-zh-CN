@@ -11,6 +11,10 @@ import { setSettings } from "@/settings/model";
 import { getFrontMatterInfo, parseYaml } from "obsidian";
 
 jest.mock("@/entitlement");
+const mockAuthorize = jest.fn<Promise<boolean>, unknown[]>().mockResolvedValue(true);
+jest.mock("@/entitlement/paidActions", () => ({
+  authorizePaidAction: (...args: unknown[]) => mockAuthorize(...args),
+}));
 
 const LOCKED_ISSUE = "https://github.com/Brevilabs/obsidian-copilot-private/issues/950";
 const PIN_ISSUE = "https://github.com/Brevilabs/obsidian-copilot-private/issues/1041";
@@ -248,6 +252,22 @@ describe("CustomAgentStore", () => {
       });
     });
 
+    describe("isLoaded()", () => {
+      it("reports loaded once the first scan of the teammates folder finishes, even when it holds none, and not after stop, telling listeners each time (https://github.com/Brevilabs/obsidian-copilot-private/issues/1138)", async () => {
+        const listener = jest.fn();
+        store.subscribe(listener);
+        expect(store.isLoaded()).toBe(false);
+
+        await store.start();
+        expect(store.isLoaded()).toBe(true);
+        expect(listener).toHaveBeenCalledTimes(1);
+
+        store.stop();
+        expect(store.isLoaded()).toBe(false);
+        expect(listener).toHaveBeenCalledTimes(2);
+      });
+    });
+
     describe("getAgents()", () => {
       it("returns one frozen empty list while nothing is listed", async () => {
         const beforeStart = store.getAgents();
@@ -270,6 +290,19 @@ describe("CustomAgentStore", () => {
     });
 
     describe("createAgent()", () => {
+      it("authorizes only a valid new profile before writing (https://github.com/Brevilabs/obsidian-copilot-private/issues/974)", async () => {
+        await store.start();
+        const profile = { name: "Kai", title: "", model: null, instruction: "Private" };
+        mockAuthorize.mockClear().mockResolvedValueOnce(false);
+        await expect(store.createAgent(profile)).rejects.toThrow("locked");
+        expect(vault.listPaths()).toEqual([]);
+        await store.createAgent(profile);
+        await expect(store.createAgent(profile)).rejects.toThrow();
+        expect(mockAuthorize.mock.calls).toEqual([
+          [vault.app, "teammate_create"],
+          [vault.app, "teammate_create"],
+        ]);
+      });
       it("writes instructions.md and face.webp in a folder named by the slug, and no MEMORY.md", async () => {
         await store.start();
 

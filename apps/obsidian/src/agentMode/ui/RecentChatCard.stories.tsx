@@ -3,9 +3,11 @@ import {
   type RecentChatCardProps,
   type RecentChatCardTeammate,
 } from "@/agentMode/ui/RecentChatCard";
+import { fixedSelection, inertChatActions } from "@/agentMode/ui/testing/recentChatFixtures";
 import type { ChatHistoryItem } from "@/components/chat-components/ChatHistoryPopover";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Meta, StoryObj } from "@/lib/story";
-import React from "react";
+import React, { useEffect, useRef } from "react";
 
 const MINUTE = 60_000;
 
@@ -24,7 +26,7 @@ function face(name: string, skin: string, shirt: string, backdrop: string): Rece
   return { name, faceSrc: `data:image/svg+xml,${encodeURIComponent(svg)}` };
 }
 
-const MAYA = face("Maya", "#c99a76", "#b5675a", "#4a3433");
+const MAYA = { ...face("Maya", "#c99a76", "#b5675a", "#4a3433"), title: "Research partner" };
 const LEO = face("Leo", "#f0d2b4", "#6aa77a", "#2d4236");
 
 const IMAGES = [
@@ -97,11 +99,51 @@ const BASE_ARGS = {
   onOpenFile: () => {},
   onMarkRead: () => {},
   onArchive: () => {},
+  actions: inertChatActions(),
+  isNoteBacked: true,
+  isSessionOpen: false,
+  selection: fixedSelection(),
 } satisfies RecentChatCardProps;
+
+function CardStory(props: Partial<RecentChatCardProps>) {
+  return (
+    <TooltipProvider>
+      <RecentChatCard {...BASE_ARGS} {...props} />
+    </TooltipProvider>
+  );
+}
+
+function MenuOpenStory(props: Partial<RecentChatCardProps>) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current
+      ?.querySelector("[data-recent-chat-card]")
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  }, []);
+  return (
+    <div ref={ref} className="tw-pb-80">
+      <CardStory {...props} />
+    </div>
+  );
+}
+
+function FaceCardStory(props: Partial<RecentChatCardProps>) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current
+      ?.querySelector("[data-recent-chat-card] img")
+      ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  }, []);
+  return (
+    <div ref={ref} className="tw-pb-24">
+      <CardStory {...props} />
+    </div>
+  );
+}
 
 const meta = {
   title: "Agent Mode/Recent Chat Card",
-  component: RecentChatCard,
+  component: CardStory,
   args: BASE_ARGS,
   parameters: { gallery: { host: "leaf", layout: "padded" } },
 } satisfies Meta<RecentChatCardProps>;
@@ -200,24 +242,95 @@ export const ActivityRead: StoryObj<RecentChatCardProps> = {
   },
 };
 
-export const ActivityOpenChat: StoryObj<RecentChatCardProps> = {
-  args: { ...ActivityRead.args, active: true },
+export const CurrentChat: StoryObj<RecentChatCardProps> = {
+  args: { ...ActivityRead.args, current: true },
+};
+
+export const PinnedInProject: StoryObj<RecentChatCardProps> = {
+  args: {
+    ...ActivityRead.args,
+    projectName: "Reading",
+    item: { ...Q4_READING_LIST, unread: undefined, pinnedAt: Date.now() },
+  },
+};
+
+const PINNED_ROW = {
+  ...ActivityRead.args,
+  projectName: "Reading",
+  item: {
+    ...Q4_READING_LIST,
+    title: "Q4 reading list with the four themes and the three papers left to open",
+    unread: undefined,
+    pinnedAt: Date.now(),
+  },
+};
+
+export const PinnedCopilotChat: StoryObj<RecentChatCardProps> = {
+  args: { ...PINNED_ROW, teammate: undefined },
+};
+
+export const PinnedRows: StoryObj<RecentChatCardProps> = {
+  render: () => (
+    <div className="tw-flex tw-flex-col tw-gap-1">
+      {(["home", "home-short", "list"] as const).flatMap((size) => [
+        <CardStory key={`${size}-teammate`} {...PINNED_ROW} oneLine size={size} />,
+        <CardStory
+          key={`${size}-copilot`}
+          {...PINNED_ROW}
+          teammate={undefined}
+          oneLine
+          size={size}
+        />,
+      ])}
+    </div>
+  ),
+};
+
+export const PinnedRowMenuOpen: StoryObj<RecentChatCardProps> = {
+  args: { ...PINNED_ROW, oneLine: true, size: "home" },
+  render: MenuOpenStory,
+};
+
+export const PinnedShortRowMenuOpen: StoryObj<RecentChatCardProps> = {
+  args: { ...PINNED_ROW, teammate: undefined, oneLine: true, size: "home-short" },
+  render: MenuOpenStory,
+};
+
+export const MenuOpenWithLongTitle: StoryObj<RecentChatCardProps> = {
+  args: LongNamesTruncate.args,
+  render: MenuOpenStory,
+};
+
+export const MenuOpenWithoutProject: StoryObj<RecentChatCardProps> = {
+  args: { ...LongNamesTruncate.args, projectName: undefined },
+  render: MenuOpenStory,
+};
+
+export const SeveralSelectedMenu: StoryObj<RecentChatCardProps> = {
+  args: {
+    ...ActivityRead.args,
+    selection: fixedSelection([Q4_READING_LIST, MEETING_NOTES_TIDIED]),
+  },
+  render: MenuOpenStory,
+};
+
+export const FaceCard: StoryObj<RecentChatCardProps> = {
+  args: { ...ActivityRead.args, teammate: MAYA },
+  render: FaceCardStory,
 };
 
 export const ActivityFeed: StoryObj<RecentChatCardProps> = {
   render: () => (
     <div className="tw-flex tw-flex-col tw-divide-y tw-divide-border tw-bg-secondary tw-p-2">
-      <RecentChatCard {...BASE_ARGS} teammate={MAYA} />
-      <RecentChatCard {...BASE_ARGS} item={MEETING_NOTES_TIDIED} projectName="Work" />
-      <RecentChatCard
-        {...BASE_ARGS}
+      <CardStory teammate={MAYA} />
+      <CardStory item={MEETING_NOTES_TIDIED} projectName="Work" />
+      <CardStory
         item={LISBON_WAITING}
         status="waiting"
         projectName="Travel"
         onMarkRead={undefined}
       />
-      <RecentChatCard
-        {...BASE_ARGS}
+      <CardStory
         onMarkRead={undefined}
         status="idle"
         item={chat({
@@ -232,9 +345,8 @@ export const ActivityFeed: StoryObj<RecentChatCardProps> = {
           },
         })}
       />
-      <RecentChatCard {...BASE_ARGS} item={EMBEDS_FAILED} />
-      <RecentChatCard
-        {...BASE_ARGS}
+      <CardStory item={EMBEDS_FAILED} />
+      <CardStory
         teammate={LEO}
         onMarkRead={undefined}
         status="running"

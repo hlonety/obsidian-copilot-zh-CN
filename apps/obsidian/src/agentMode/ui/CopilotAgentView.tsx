@@ -1,4 +1,5 @@
 import { AgentModeChat } from "@/agentMode/ui/AgentModeChat";
+import type { CopilotHomeFeatures } from "@/agentMode/ui/home/CopilotHome";
 import type { HiddenAgentChats } from "@/agents/agentMode/hiddenAgentChats";
 import type { CustomAgentStore } from "@/agents/CustomAgentStore";
 import { attachChatViewLayoutObservers } from "@/components/chat-components/attachChatViewLayoutObservers";
@@ -8,7 +9,7 @@ import CopilotPlugin from "@/main";
 import { registerActiveLeafChangeBridge } from "@/utils/registerActiveLeafChangeBridge";
 import { mountPluginViewRoot, type PluginViewRootHandle } from "@/utils/react/mountPluginViewRoot";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ItemView, WorkspaceLeaf } from "obsidian";
+import { ItemView, Scope, WorkspaceLeaf } from "obsidian";
 import * as React from "react";
 
 export default class CopilotAgentView extends ItemView {
@@ -16,17 +17,25 @@ export default class CopilotAgentView extends ItemView {
   private handleSaveAsNote: (() => Promise<void>) | null = null;
   private disposeLayoutObservers: (() => void) | null = null;
   eventTarget: ChatViewEventTarget;
+  scope: Scope;
 
   constructor(
     leaf: WorkspaceLeaf,
     private plugin: CopilotPlugin,
     private readonly customAgents: CustomAgentStore | undefined,
-    private readonly hiddenAgentChats: HiddenAgentChats | undefined
+    private readonly hiddenAgentChats: HiddenAgentChats | undefined,
+    private readonly homeFeatures: CopilotHomeFeatures
   ) {
     super(leaf);
     this.app = plugin.app;
     this.eventTarget = new ChatViewEventTarget();
     this.plugin = plugin;
+    // Obsidian's own Mod+F only searches a note editor, so in the chat it finds text in the chat. https://github.com/logancyang/obsidian-copilot/issues/4867
+    this.scope = new Scope(this.app.scope);
+    this.scope.register(["Mod"], "f", () => {
+      this.eventTarget.requestFind();
+      return false;
+    });
   }
 
   getViewType(): string {
@@ -68,6 +77,7 @@ export default class CopilotAgentView extends ItemView {
             plugin={this.plugin}
             customAgents={this.customAgents}
             hiddenAgentChats={this.hiddenAgentChats}
+            homeFeatures={this.homeFeatures}
             onSaveChat={(fn) => {
               this.handleSaveAsNote = fn;
             }}
